@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="412" viewBox="0 0 1200 412"
+     role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Dive Makeup Multi-Process Security Isolation Architecture</title>
+  <desc id="arch-desc">Light architectural diagram showing dive-launcher orchestrating the read-only MyGo UI (dive) separately from the opt-in M1.5 SafetyBroker, isolated approval UI, supervisor watchdog, and M2/M3 SQLite, VFS, runtime, and MCP harness.</desc>
+
+  <defs>
+    <linearGradient id="arch-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FAFCFF"/>
+      <stop offset="100%" stop-color="#EEF5FF"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="410" rx="24" fill="url(#arch-bg)" stroke="#D4E4FA" stroke-width="1.8"/>
+
+  <!-- Two-line header -->
+  <text x="34" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#16325C">
+    Defense-in-Depth Multi-Process Isolation
+  </text>
+  <text x="34" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" fill="#5B7596">
+    Verified across 4 release targets (CGO_ENABLED=0) by AST allowlists &amp; dependency gates
+  </text>
+
+  <!-- Left column: Unified Launcher (x=34, w=230) -->
+  <g transform="translate(34 86)">
+    <rect x="0" y="0" width="230" height="292" rx="18" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.8"/>
+    <rect x="16" y="16" width="198" height="30" rx="10" fill="#EFF6FF"/>
+    <text x="115" y="36" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#1D4ED8">cmd/dive-launcher</text>
+
+    <text x="18" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#16325C">Single Entry Point</text>
+    <text x="18" y="99" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#476282">• Signed .app / MSIX entry</text>
+    <text x="18" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#476282">• Starts M1 read-only only</text>
+    <text x="18" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#476282">• Zero-MyGo, zero SQLite</text>
+    <text x="18" y="168" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#476282">• Stdin pipe bootstrap</text>
+    <text x="18" y="191" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#476282">• --doctor / --eval / MCP</text>
+
+    <rect x="16" y="220" width="198" height="54" rx="12" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1"/>
+    <text x="28" y="241" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#0369A1">ADR-0004 Boundary</text>
+    <text x="28" y="260" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#476282">No static ticket files</text>
+  </g>
+
+  <!-- Arrows from Launcher to M1 and M1.5 -->
+  <path d="M 264 152 L 318 152" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 312 146 L 320 152 L 312 158" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="292" y="142" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#047857">Default</text>
+
+  <path d="M 264 304 L 318 304" stroke="#F59E0B" stroke-width="2.5" stroke-dasharray="6 4" stroke-linecap="round"/>
+  <path d="M 312 298 L 320 304 L 312 310" fill="none" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="292" y="294" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#B45309">Opt-In</text>
+
+  <!-- Center Top Lane: M1 Read-Only Tutor (x=324, w=512) -->
+  <g transform="translate(324 86)">
+    <rect x="0" y="0" width="512" height="132" rx="18" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.8"/>
+    <rect x="16" y="14" width="112" height="28" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1"/>
+    <text x="72" y="33" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#047857">cmd/dive</text>
+    <text x="140" y="33" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16.5" font-weight="700" fill="#065F46">M1 Read-Only Native GPU UI</text>
+
+    <text x="18" y="69" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#065F46">• Links ZERO broker, executor, input, takeover, or SQLite packages</text>
+    <text x="18" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#065F46">• Screen Recording + optional Mic · LiveBar, Overlay &amp; Replay</text>
+    <text x="18" y="115" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#047857">• Talks to broker strictly via AST-audited read-only internal/uiclient</text>
+  </g>
+
+  <!-- Center Bottom Lane: M1.5 Controlled Execution (x=324, w=512) -->
+  <g transform="translate(324 234)">
+    <rect x="0" y="0" width="512" height="144" rx="18" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.8"/>
+    <text x="18" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#92400E">M1.5 Controlled Execution Plane (Zero-MyGo Core)</text>
+
+    <!-- Broker Box -->
+    <rect x="16" y="44" width="234" height="84" rx="12" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.3"/>
+    <text x="28" y="67" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#B45309">cmd/dive-broker</text>
+    <text x="28" y="89" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#476282">SafetyBroker · OS Peer + HMAC</text>
+    <text x="28" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#476282">Takeover Monitor · SendInput</text>
+
+    <!-- Approval + Supervisor stacked boxes -->
+    <rect x="262" y="44" width="234" height="38" rx="10" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.3"/>
+    <text x="274" y="67" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#B45309">dive-approval</text>
+    <text x="484" y="67" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#476282">Armed Pointer UI</text>
+
+    <rect x="262" y="90" width="234" height="38" rx="10" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.3"/>
+    <text x="274" y="113" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#DC2626">dive-supervisor</text>
+    <text x="484" y="113" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#476282">Crash Recovery</text>
+  </g>
+
+  <!-- Connector Center -> Right -->
+  <path d="M 836 152 L 888 152" stroke="#6366F1" stroke-width="2.2" stroke-dasharray="5 4" stroke-linecap="round"/>
+  <path d="M 882 146 L 890 152 L 882 158" fill="none" stroke="#4F46E5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 836 304 L 888 304" stroke="#6366F1" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 882 298 L 890 304 L 882 310" fill="none" stroke="#4F46E5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="863" y="294" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#4338CA">HMAC</text>
+
+  <!-- Right Column: M2/M3 Durable Harness (x=894, w=272) -->
+  <g transform="translate(894 86)">
+    <rect x="0" y="0" width="272" height="292" rx="18" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.8"/>
+    <text x="18" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15.5" font-weight="700" fill="#3730A3">M2/M3 Open Agent Harness</text>
+
+    <rect x="16" y="48" width="240" height="70" rx="12" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.3"/>
+    <text x="28" y="71" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#4338CA">SQLite WAL + VFS</text>
+    <text x="28" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#476282">Durable tasks · notes.md /</text>
+    <text x="28" y="109" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#476282">memory.md with ACLs</text>
+
+    <rect x="16" y="130" width="240" height="70" rx="12" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.3"/>
+    <text x="28" y="153" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#4338CA">cmd/dive-runtime</text>
+    <text x="28" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#476282">Realtime Tutor + Classic</text>
+    <text x="28" y="191" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#476282">L0–L3 Decision &amp; Verifier</text>
+
+    <rect x="16" y="212" width="240" height="64" rx="12" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.3"/>
+    <text x="28" y="236" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#4338CA">cmd/dive-mcp</text>
+    <text x="28" y="258" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#476282">Official Go MCP SDK (stdio)</text>
+  </g>
+</svg>

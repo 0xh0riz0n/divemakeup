@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="292" viewBox="0 0 1200 292"
+     role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">How Dive Makeup Works — Four-Step Safe Visual Tutoring &amp; Takeover Loop</title>
+  <desc id="wf-desc">Light four-step workflow showing Private Observation, Read-Only Visual Guidance, Optional Explicit Approval, and Millisecond Human Takeover.</desc>
+
+  <defs>
+    <linearGradient id="wf-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FAFCFF"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="290" rx="24" fill="url(#wf-bg)" stroke="#D4E4FA" stroke-width="1.8"/>
+
+  <!-- Two-line header (zero risk of cross-platform text overlap) -->
+  <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#16325C">
+    How Dive Makeup Keeps You in Control
+  </text>
+  <text x="36" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" fill="#5B7596">
+    Streaming perception + transparent click-through overlays + instant physical takeover
+  </text>
+
+  <!-- Step 01 -->
+  <g transform="translate(36 88)">
+    <rect x="0" y="0" width="260" height="176" rx="18" fill="#FFFFFF" stroke="#D4E4FA" stroke-width="1.5"/>
+    <rect x="18" y="18" width="42" height="28" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+    <text x="39" y="37" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#1D4ED8">01</text>
+    <text x="70" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16.5" font-weight="700" fill="#16325C">Observe Privately</text>
+    <text x="18" y="75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">Captures only displays you</text>
+    <text x="18" y="97" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">explicitly authorize. Excludes</text>
+    <text x="18" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">own UI &amp; pauses on vaults.</text>
+    <rect x="18" y="138" width="224" height="24" rx="8" fill="#F0F9FF"/>
+    <text x="130" y="154" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" fill="#0369A1">ScreenCaptureKit · DXGI</text>
+  </g>
+
+  <!-- Connector 1 -> 2 -->
+  <path d="M 302 176 L 320 176" stroke="#93C5FD" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 315 170 L 322 176 L 315 182" fill="none" stroke="#3B82F6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 02 -->
+  <g transform="translate(326 88)">
+    <rect x="0" y="0" width="260" height="176" rx="18" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.5"/>
+    <rect x="18" y="18" width="42" height="28" rx="10" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+    <text x="39" y="37" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#047857">02</text>
+    <text x="70" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16.5" font-weight="700" fill="#16325C">Guide Visually</text>
+    <text x="18" y="75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">Draws click-through circles,</text>
+    <text x="18" y="97" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">boxes &amp; labels with voice tips.</text>
+    <text x="18" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">Zero clicks or typing in M1.</text>
+    <rect x="18" y="138" width="224" height="24" rx="8" fill="#ECFDF5"/>
+    <text x="130" y="154" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" fill="#047857">Alpha==0 Click-Through</text>
+  </g>
+
+  <!-- Connector 2 -> 3 -->
+  <path d="M 592 176 L 610 176" stroke="#93C5FD" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 605 170 L 612 176 L 605 182" fill="none" stroke="#3B82F6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 03 -->
+  <g transform="translate(616 88)">
+    <rect x="0" y="0" width="260" height="176" rx="18" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.5"/>
+    <rect x="18" y="18" width="42" height="28" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/>
+    <text x="39" y="37" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#B45309">03</text>
+    <text x="70" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16.5" font-weight="700" fill="#16325C">Approve Writes</text>
+    <text x="18" y="75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">Optional M1.5 execution runs</text>
+    <text x="18" y="97" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">via isolated Approval UI using</text>
+    <text x="18" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">fresh armed pointer gestures.</text>
+    <rect x="18" y="138" width="224" height="24" rx="8" fill="#FFFBEB"/>
+    <text x="130" y="154" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" fill="#B45309">SafetyBroker · Nonce IPC</text>
+  </g>
+
+  <!-- Connector 3 -> 4 -->
+  <path d="M 882 176 L 900 176" stroke="#93C5FD" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 895 170 L 902 176 L 895 182" fill="none" stroke="#3B82F6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 04 -->
+  <g transform="translate(906 88)">
+    <rect x="0" y="0" width="258" height="176" rx="18" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.5"/>
+    <rect x="18" y="18" width="42" height="28" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1"/>
+    <text x="39" y="37" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#DC2626">04</text>
+    <text x="70" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16.5" font-weight="700" fill="#16325C">Takeover Anytime</text>
+    <text x="18" y="75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">Double-Esc, Stop button, or</text>
+    <text x="18" y="97" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">touching mouse/keys revokes</text>
+    <text x="18" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14.5" fill="#476282">epoch &amp; releases held inputs.</text>
+    <rect x="18" y="138" width="222" height="24" rx="8" fill="#FEF2F2"/>
+    <text x="129" y="154" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" fill="#DC2626">InputLedger · Watchdog</text>
+  </g>
+</svg>
