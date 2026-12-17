@@ -219,8 +219,10 @@ var (
 
 // RenderReplay renders the 100% Native MyGo Signals Replay timeline panel.
 func RenderReplay(state *ReplayUIState) {
+	ctx := ui.Current()
+	ctx.SetTheme(ui.DarkTheme())
 	if state.OnContext != nil {
-		state.OnContext(ui.Current())
+		state.OnContext(ctx)
 	}
 	ui.Column().Style(replayBox).Children(func() {
 		ui.Row().Style(replayRow).Children(func() {

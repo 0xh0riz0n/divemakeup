@@ -253,6 +253,7 @@ var (
 // Focused keyboard activation via Enter or Space is explicitly intercepted and blocked;
 // approval requires a fresh armed primary-pointer press-and-release inside the button.
 func RenderApproval(m *ApprovalModel) {
+	ui.Current().SetTheme(ui.DarkTheme())
 	ui.Column().Style(approvalCard).Children(func() {
 		ui.Text("Security Approval Required / 高危操作确认").Style(approvalTitle)
 		ui.Text(m.MetaText).Style(approvalMeta)

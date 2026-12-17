@@ -38,6 +38,7 @@ type OverlayStore struct {
 	order               []string
 	nextAutoID          int
 	selfPollutionMarker bool
+	sharingActive       bool
 
 	subMu  sync.Mutex
 	nextID uint64
@@ -229,9 +230,44 @@ func (o *OverlayStore) OnEpochRevoked(newEpoch uint64) {
 // programmatically detect whether own Overlay pixels leaked into raw screen capture.
 func (o *OverlayStore) SetSelfPollutionMarker(enabled bool) {
 	o.mu.Lock()
+	changed := o.selfPollutionMarker != enabled
 	o.selfPollutionMarker = enabled
 	o.mu.Unlock()
-	o.notifySubscribers()
+	if changed {
+		o.notifySubscribers()
+	}
+}
+
+// SetSharingActive marks whether active live desktop screen sharing is running on this display.
+// When false and no annotations or self-pollution marker exist, the full-screen overlay stays hidden.
+func (o *OverlayStore) SetSharingActive(active bool) {
+	o.mu.Lock()
+	changed := o.sharingActive != active
+	o.sharingActive = active
+	o.mu.Unlock()
+	if changed {
+		o.notifySubscribers()
+	}
+}
+
+// SharingActive reports whether live desktop sharing is active for this overlay surface.
+func (o *OverlayStore) SharingActive() bool {
+	o.mu.RLock()
+	active := o.sharingActive
+	o.mu.RUnlock()
+	return active
+}
+
+// ShouldShow reports whether this overlay currently has anything visible to render
+// (active screen sharing border, one or more vector annotations, or self-pollution marker).
+func (o *OverlayStore) ShouldShow() bool {
+	if o == nil {
+		return false
+	}
+	o.mu.RLock()
+	show := o.sharingActive || o.selfPollutionMarker || len(o.items) > 0
+	o.mu.RUnlock()
+	return show
 }
 
 // Snapshot returns a deep-copied, deterministic list of active annotations.
@@ -280,6 +316,7 @@ func OverlayWindowOptions(displayID string, bounds mygo.Rectangle, store *Overla
 		Width:             w,
 		Height:            h,
 		Position:          pos,
+		Hidden:            store == nil || !store.ShouldShow(),
 		Frameless:         true,
 		Transparent:       true,
 		DisableShadow:     true,
@@ -291,6 +328,27 @@ func OverlayWindowOptions(displayID string, bounds mygo.Rectangle, store *Overla
 		Panel:             true,
 		Content:           ui.View(func() { RenderOverlay(store) }),
 	}
+}
+
+// applyTransparentRoot clears MyGo's default opaque theme background on both light/dark
+// themes and the implicit root element so Transparent windows emit true Alpha==0 pixels
+// everywhere nothing is drawn (preventing an opaque white surface covering the desktop).
+func applyTransparentRoot(ctx *ui.Context, darkControls bool) {
+	if ctx == nil {
+		return
+	}
+	if darkControls {
+		dark := *ui.DarkTheme()
+		dark.Background = s.Transparent
+		ctx.SetThemes(&dark, &dark)
+	} else {
+		light := *ui.LightTheme()
+		dark := *ui.DarkTheme()
+		light.Background = s.Transparent
+		dark.Background = s.Transparent
+		ctx.SetThemes(&light, &dark)
+	}
+	ctx.Root().Style(s.Background(s.Transparent))
 }
 
 var (
@@ -318,13 +376,16 @@ var (
 // via ui.Current().Post(...), repainting the GPU canvas and refreshing assistive-tech nodes.
 func RenderOverlay(store *OverlayStore) {
 	ctx := ui.Current()
+	applyTransparentRoot(ctx, false)
 	version := ui.NewSignal(0)
 	var pending atomic.Bool
 	var closed atomic.Bool
 
 	canvas := ui.Box().Style(overlayRoot).Draw(func(p *ui.Painter, r ui.Rect) {
-		PaintOverlayBorder(p, r)
-		_, items, _ := store.Snapshot()
+		_, items, marker := store.Snapshot()
+		if store.SharingActive() || marker || len(items) > 0 {
+			PaintOverlayBorder(p, r)
+		}
 		PaintAnnotations(p, r, items, p.ReduceMotion())
 	})
 

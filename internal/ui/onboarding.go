@@ -99,8 +99,10 @@ var (
 
 // RenderOnboarding builds the 100% Native Signals UI 5-step onboarding wizard.
 func RenderOnboarding(state *OnboardingUIState) {
+	ctx := ui.Current()
+	ctx.SetTheme(ui.DarkTheme())
 	if state.OnContext != nil {
-		state.OnContext(ui.Current())
+		state.OnContext(ctx)
 	}
 
 	ui.Column().Style(onbRoot).Children(func() {

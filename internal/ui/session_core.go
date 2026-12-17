@@ -709,6 +709,7 @@ func (c *SessionCore) StartSandboxSession(ctx context.Context, sandboxID string)
 	if seq > 1 || prev != nil {
 		ep = c.epochs.Revoke(domain.RevokeEscPause, "start sandbox session").NewEpoch
 	}
+	c.overlays.SetSharingActive(false)
 	c.overlays.ClearAll(ep)
 	sid := fmt.Sprintf("sandbox-%s-%d", spec.ID, seq)
 	pol, err := config.BuildSessionPolicy(config.SessionPolicyInput{
@@ -763,6 +764,7 @@ func (c *SessionCore) StartSandboxSession(ctx context.Context, sandboxID string)
 	c.opMu.Unlock()
 
 	c.clearIssue()
+	c.overlays.SetSharingActive(pol.ScreenSharingAllowed())
 	c.notifyPhase(control.SessionPhaseActive, ep)
 	return nil
 }
@@ -947,6 +949,7 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 	c.resetHandsFreeBuffers(ep)
 	c.opMu.Unlock()
 
+	c.overlays.SetSharingActive(pol.ScreenSharingAllowed())
 	c.notifyPhase(control.SessionPhaseActive, ep)
 	return nil
 }
@@ -1039,6 +1042,7 @@ func (c *SessionCore) HandleDisplaysChanged(displays []tutor.OverlayGeometry) (d
 	c.opMu.Unlock()
 
 	if stopEngine != nil {
+		c.overlays.SetSharingActive(false)
 		c.AbortPTT(PTTSourceAny, 0, false)
 		c.resetHandsFreeBuffers(c.epochs.Current())
 		rep := stopEngine.StopSession(control.StopSourceDisplayTopology, "authorized display disconnected")
@@ -1531,6 +1535,7 @@ func (c *SessionCore) InterruptReply(source control.StopSource, detail string) c
 // mutes audio, clears overlays, and revokes epoch (<1ms), then closes the network provider
 // asynchronously so the UI main thread never freezes (Pi P2-3).
 func (c *SessionCore) StopSession(source control.StopSource, detail string) control.StopReport {
+	c.overlays.SetSharingActive(false)
 	c.AbortPTT(PTTSourceAny, 0, false)
 	c.opMu.Lock()
 	eng := c.activeEngine
@@ -1586,6 +1591,7 @@ func (c *SessionCore) VerifySandbox(sandboxID string, overlayInset domain.Point)
 
 // Close shuts down any active TutorEngine, pending async closes, microphone, observer, and audio sink cleanly (Pi P2-4).
 func (c *SessionCore) Close() {
+	c.overlays.SetSharingActive(false)
 	c.AbortPTT(PTTSourceAny, 0, false)
 
 	c.opMu.Lock()
@@ -1651,6 +1657,9 @@ func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
 			}
 		},
 		OnStopReport: func(rep control.StopReport) {
+			if rep.ResultPhase == control.SessionPhaseStopped || rep.ResultPhase == control.SessionPhaseStoppedForSafety {
+				c.overlays.SetSharingActive(false)
+			}
 			c.notifyPhase(rep.ResultPhase, rep.NewEpoch)
 		},
 	}

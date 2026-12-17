@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	mygoui "github.com/egoist/mygo/ui"
 )
 
@@ -200,57 +199,32 @@ func pixelDiffRatio(a, b *image.RGBA, roi image.Rectangle, tol uint8) float64 {
 	return float64(changed) / float64(total)
 }
 
-// renderOverlayTransparentRGBA uses exact dual-background alpha matting (over #000000 and #FFFFFF)
-// because MyGo's headless ui.Tester fills transparent root surfaces with opaque white.
-// This recovers mathematically exact alpha and RGB for translucent rectangles, anti-aliased strokes,
-// and pure white label glyphs while keeping untouched pixels 100% transparent.
+// renderOverlayTransparentRGBA renders RenderOverlay directly via MyGo's CPU rasterizer
+// and strictly asserts true Alpha==0 transparency on untouched pixels (NEVER masking an opaque
+// white root bug via synthetic background matting).
 func renderOverlayTransparentRGBA(t *testing.T, store *OverlayStore, w, h int) *image.RGBA {
 	t.Helper()
-	renderOn := func(hex string) *image.RGBA {
-		tt := newVisualTester(t, func() {
-			mygoui.Box().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex(hex)))).Children(func() {
-				RenderOverlay(store)
-			})
-		}, float32(w), float32(h))
-		return rasterizeFrame(t, tt, w, h)
+	tt := newVisualTester(t, func() { RenderOverlay(store) }, float32(w), float32(h))
+	img := rasterizeFrame(t, tt, w, h)
+	b := img.Bounds()
+	// Sample interior corners well inside the 2px border; at least one must be pure Alpha==0.
+	probes := [][2]int{
+		{b.Min.X + 8, b.Min.Y + 8},
+		{b.Max.X - 9, b.Min.Y + 8},
+		{b.Min.X + 8, b.Max.Y - 9},
+		{b.Max.X - 9, b.Max.Y - 9},
 	}
-	onBlack := renderOn("#000000")
-	onWhite := renderOn("#FFFFFF")
-	b := onBlack.Bounds()
-	out := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	for y := 0; y < b.Dy(); y++ {
-		for x := 0; x < b.Dx(); x++ {
-			cb := onBlack.RGBAAt(b.Min.X+x, b.Min.Y+y)
-			cw := onWhite.RGBAAt(b.Min.X+x, b.Min.Y+y)
-			dR := float64(cw.R) - float64(cb.R)
-			dG := float64(cw.G) - float64(cb.G)
-			dB := float64(cw.B) - float64(cb.B)
-			invAlpha := (dR + dG + dB) / (3.0 * 255.0)
-			alpha := 1.0 - invAlpha
-			if alpha < 0.01 {
-				continue
-			}
-			if alpha > 1.0 {
-				alpha = 1.0
-			}
-			clamp := func(v float64) uint8 {
-				if v < 0 {
-					return 0
-				}
-				if v > 255 {
-					return 255
-				}
-				return uint8(math.Round(v))
-			}
-			out.SetRGBA(x, y, color.RGBA{
-				R: clamp(float64(cb.R) / alpha),
-				G: clamp(float64(cb.G) / alpha),
-				B: clamp(float64(cb.B) / alpha),
-				A: clamp(alpha * 255.0),
-			})
+	zeroAlphaHits := 0
+	for _, pt := range probes {
+		if img.RGBAAt(pt[0], pt[1]).A == 0 {
+			zeroAlphaHits++
 		}
 	}
-	return out
+	if zeroAlphaHits == 0 {
+		c := img.RGBAAt(probes[0][0], probes[0][1])
+		t.Fatalf("TRANSPARENCY REGRESSION: RenderOverlay root is NOT transparent (probe rgba=%v; expected A==0)", c)
+	}
+	return img
 }
 
 // compositeOverSolid alpha-composites a transparent overlay over a clean dark slate backdrop

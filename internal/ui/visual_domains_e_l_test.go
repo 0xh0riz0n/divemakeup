@@ -32,6 +32,7 @@ import (
 func TestVisualDomainE_OverlayDSLSandboxesAndSelfPollution(t *testing.T) {
 	slateBG := color.RGBA{R: 15, G: 23, B: 42, A: 255}
 	store := NewOverlayStore(1, false)
+	store.SetSharingActive(true)
 	tt := newVisualTester(t, func() { RenderOverlay(store) }, 960, 540)
 
 	// Capture clean baseline (sharing border only, zero annotations).
@@ -321,8 +322,11 @@ func TestVisualDomainF_StopPTT_EchoGateAndBudget(t *testing.T) {
 	if diffStop <= 0.002 {
 		t.Fatalf("TC-F01: overlay did not clear on stop (diff=%.5f)", diffStop)
 	}
+	if ovStore.ShouldShow() {
+		t.Fatal("TC-F01: stopped empty overlay should report ShouldShow()==false so OS window hides")
+	}
 	sF01a := saveVisualPNG(t, "F01a_before_stop.png", compositeOverSolid(imgBeforeMatte, slateBG), "Overlay Active Before Stop (Epoch 1)", true)
-	sF01b := saveVisualPNG(t, "F01b_after_stop.png", compositeOverSolid(renderOverlayTransparentRGBA(t, ovStore, 640, 360), slateBG), "Overlay Immediately Cleared After Stop (Epoch 2, Stale Chunks Dropped)", true)
+	sF01b := saveVisualPNG(t, "F01b_after_stop.png", compositeOverSolid(renderOverlayTransparentRGBA(t, ovStore, 640, 360), slateBG), "Overlay Immediately Cleared After Stop (Epoch 2, 100% Transparent & Hidden)", false)
 	writeVisualCaseRecord(t, visualCaseRecord{
 		CaseID: "TC-F01", Domain: "F", Title: "四管道并发终止（静音+清标注+丢弃旧 Epoch+不自动恢复）",
 		EvidenceKind: evMyGoRaster, AssertKind: assertBaselineRestored, PixelDiffRatio: floatPtr(diffStop),

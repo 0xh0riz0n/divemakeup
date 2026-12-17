@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
 
 	mockprov "github.com/web-casa/divemakeup/internal/adapters/realtime/mock"
@@ -468,5 +469,87 @@ func TestVerticalSliceFlyerSandboxTwoConsecutiveTurnsAndDesktopWiring(t *testing
 	app.LiveBar.OnStop()
 	if _, afterDesktopStop, _ := app.Overlay.Snapshot(); len(afterDesktopStop) != 0 {
 		t.Fatalf("expected DesktopApp LiveBar Stop to clear overlay immediately, got %d", len(afterDesktopStop))
+	}
+}
+
+// TestTransparentWindowsEmitTrueZeroAlphaAndIdleOverlayHidden regresses the macOS/cross-platform
+// full-screen opaque white overlay bug where MyGo's default light Theme.Background painted #FFFFFF
+// over Transparent windows. It directly inspects raw RGBA pixel alpha from Tester.Image() without
+// any synthetic matting workaround, and asserts idle Overlay windows start Hidden.
+func TestTransparentWindowsEmitTrueZeroAlphaAndIdleOverlayHidden(t *testing.T) {
+	// 1. Idle Overlay starts Hidden and paints 100% Alpha==0 across the entire window.
+	idleStore := NewOverlayStore(1, false)
+	if idleStore.ShouldShow() {
+		t.Fatal("idle OverlayStore must report ShouldShow()==false")
+	}
+	idleOpts := OverlayWindowOptions("main", mygo.Rectangle{X: 0, Y: 0, Width: 640, Height: 360}, idleStore)
+	if !idleOpts.Hidden || !idleOpts.Transparent || !idleOpts.IgnoreMouseEvents || !idleOpts.DisableFocus {
+		t.Fatalf("idle OverlayWindowOptions must be Hidden+Transparent+ClickThrough+DisableFocus: %+v", idleOpts)
+	}
+
+	mygoui.TakeTurn(t)
+	ovTT := mygoui.NewTester(func() { RenderOverlay(idleStore) }, 640, 360)
+	defer ovTT.Close()
+	ovTT.Frame()
+	idleImg := ovTT.Image()
+	for _, pt := range [][2]int{{0, 0}, {320, 180}, {100, 100}, {639, 359}} {
+		c := idleImg.RGBAAt(pt[0], pt[1])
+		if c.A != 0 {
+			t.Fatalf("idle Overlay pixel (%d,%d) is opaque (%+v); expected A==0 transparent!", pt[0], pt[1], c)
+		}
+	}
+
+	// 2. Active sharing + annotation shows Overlay while keeping interior background strictly Alpha==0.
+	idleStore.SetSharingActive(true)
+	if !idleStore.ShouldShow() {
+		t.Fatal("active sharing OverlayStore must report ShouldShow()==true")
+	}
+	activeOpts := OverlayWindowOptions("main", mygo.Rectangle{X: 0, Y: 0, Width: 640, Height: 360}, idleStore)
+	if activeOpts.Hidden {
+		t.Fatal("active sharing OverlayWindowOptions must NOT be Hidden")
+	}
+	if err := idleStore.Apply(1, dsl.AnnotationCommand{
+		Op: dsl.AnnotCircle, ID: "c-alpha", Points: []domain.Point{{X: 140, Y: 140}}, Radius: 36, Color: "#38BDF8",
+	}); err != nil {
+		t.Fatalf("Apply circle: %v", err)
+	}
+	ovTT.Frame()
+	actImg := ovTT.Image()
+	if c := actImg.RGBAAt(320, 180); c.A != 0 {
+		t.Fatalf("annotated Overlay interior (320,180) is NOT transparent (%+v); expected A==0!", c)
+	}
+	if !regionHasPaintedPixels(actImg, 136, 100, 144, 108) {
+		t.Fatal("annotated Overlay circle perimeter failed to render")
+	}
+
+	// 3. Clearing & ending sharing restores ShouldShow()==false so Overlay hides cleanly.
+	idleStore.SetSharingActive(false)
+	idleStore.OnEpochRevoked(2)
+	if idleStore.ShouldShow() {
+		t.Fatal("cleared idle OverlayStore must report ShouldShow()==false")
+	}
+	idleStore.SetSelfPollutionMarker(true)
+	if !idleStore.ShouldShow() {
+		t.Fatal("self-pollution marker OverlayStore must report ShouldShow()==true")
+	}
+	idleStore.SetSelfPollutionMarker(false)
+	if idleStore.ShouldShow() {
+		t.Fatal("marker-disabled idle OverlayStore must report ShouldShow()==false")
+	}
+
+	// 4. LiveBar floating capsule MUST have Alpha==0 outside rounded pills (no white rectangle backdrop!).
+	lb := NewLiveBarState(LangZH, 1)
+	lbTT := mygoui.NewTester(func() { RenderLiveBar(lb) }, 700, 176)
+	defer lbTT.Close()
+	lbTT.Frame()
+	lbImg := lbTT.Image()
+	for _, pt := range [][2]int{{1, 1}, {698, 1}, {350, 165}, {10, 165}} {
+		c := lbImg.RGBAAt(pt[0], pt[1])
+		if c.A != 0 {
+			t.Fatalf("LiveBar outside-capsule pixel (%d,%d) is NOT transparent (%+v); expected A==0!", pt[0], pt[1], c)
+		}
+	}
+	if c := lbImg.RGBAAt(200, 23); c.A < 180 {
+		t.Fatalf("LiveBar capsule interior (200,23) should be visible dark pill, got %+v", c)
 	}
 }

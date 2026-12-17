@@ -213,8 +213,10 @@ var (
 // RenderLiveBar builds the fine-grained Signals-driven native GPU capsule UI with split
 // Interrupt (pause reply) and Stop (end session) buttons plus an actionable Issue banner.
 func RenderLiveBar(state *LiveBarState) {
+	ctx := ui.Current()
+	applyTransparentRoot(ctx, true)
 	if state.OnContext != nil {
-		state.OnContext(ui.Current())
+		state.OnContext(ctx)
 	}
 
 	ui.Column().Style(liveBarContainer).Children(func() {

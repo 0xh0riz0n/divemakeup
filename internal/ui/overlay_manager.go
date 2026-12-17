@@ -41,6 +41,7 @@ type OverlayManager struct {
 	displayRevision uint64
 	targetRevision  uint64
 	enableMarker    bool
+	sharingActive   bool
 	bindings        map[string]*displayBinding
 }
 
@@ -107,6 +108,9 @@ func (m *OverlayManager) BindDisplay(displayID string, logicalSize domain.Size, 
 			m.displayRevision++
 		}
 		store := NewOverlayStore(m.epoch, m.enableMarker)
+		if m.sharingActive {
+			store.SetSharingActive(true)
+		}
 		m.bindings[id] = &displayBinding{
 			geom: tutor.OverlayGeometry{
 				DisplayID:        id,
@@ -201,6 +205,9 @@ func (m *OverlayManager) UpdateDisplays(displays []tutor.OverlayGeometry, newEpo
 			existing.geom = next
 		} else {
 			store := NewOverlayStore(curEpoch, m.enableMarker)
+			if m.sharingActive {
+				store.SetSharingActive(true)
+			}
 			m.bindings[id] = &displayBinding{
 				geom:  next,
 				store: store,
@@ -372,6 +379,21 @@ func (m *OverlayManager) clearAllStoresQuietLocked(targetEpoch uint64) []*Overla
 		}
 	}
 	return notified
+}
+
+// SetSharingActive toggles the active live screen sharing state across all bound display
+// overlays (and any displays bound subsequently), driving on-demand overlay Show/Hide.
+func (m *OverlayManager) SetSharingActive(active bool) {
+	m.mu.Lock()
+	m.sharingActive = active
+	stores := make([]*OverlayStore, 0, len(m.bindings))
+	for _, b := range m.bindings {
+		stores = append(stores, b.store)
+	}
+	m.mu.Unlock()
+	for _, st := range stores {
+		st.SetSharingActive(active)
+	}
 }
 
 // StoreFor returns the bound OverlayStore for displayID if present.

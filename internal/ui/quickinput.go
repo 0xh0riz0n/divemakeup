@@ -66,6 +66,7 @@ var (
 
 // RenderQuickInput builds the independent focusable prompt UI with reactive localization.
 func RenderQuickInput(state *QuickInputState) {
+	ui.Current().SetTheme(ui.DarkTheme())
 	submit := func() {
 		txt := strings.TrimSpace(state.Draft.Get())
 		if txt == "" {

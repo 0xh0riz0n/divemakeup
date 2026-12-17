@@ -794,8 +794,26 @@ func (a *DesktopApp) Run() error {
 	defer offQuitCanceled()
 
 	mygo.App.WhenReady(func() {
-		// 1. LiveBar (non-focusing floating panel) with content protection on all workspaces.
-		liveWin := mygo.NewWindow(LiveBarWindowOptions(a.LiveBar))
+		// 1. LiveBar (non-focusing floating panel) with content protection on all workspaces,
+		// anchored cleanly near top-center of the primary display WorkArea.
+		liveOpts := LiveBarWindowOptions(a.LiveBar)
+		if initDisplays := mygo.Screen.Displays(); len(initDisplays) > 0 {
+			prim := initDisplays[0]
+			for _, d := range initDisplays {
+				if d.Primary {
+					prim = d
+					break
+				}
+			}
+			wa := selectOverlayBounds(prim)
+			x := wa.X + (wa.Width-liveOpts.Width)/2
+			if x < wa.X {
+				x = wa.X
+			}
+			y := wa.Y + 18
+			liveOpts.Position = &mygo.Point{X: x, Y: y}
+		}
+		liveWin := mygo.NewWindow(liveOpts)
 		liveWin.SetContentProtection(true)
 		liveWin.SetVisibleOnAllWorkspaces(true)
 		liveWin.OnBlur(func() {
@@ -856,9 +874,66 @@ func (a *DesktopApp) Run() error {
 		})
 		a.Replay.OnClose = closeReplay
 
-		// 5. Dynamic per-display Overlay windows with complete destroy + security-flag rebuild (Pi P1-7).
+		// 5. Dynamic per-display Overlay windows with complete destroy + security-flag rebuild (Pi P1-7)
+		// and on-demand Show/Hide so idle startup NEVER places a full-screen window over user apps.
 		overlayWins := make(map[string]*mygo.Window)
+		var overlayUnsubs []func()
+		clearOverlaySubscriptions := func() {
+			for _, unsub := range overlayUnsubs {
+				if unsub != nil {
+					unsub()
+				}
+			}
+			overlayUnsubs = nil
+		}
+		bindOverlayWindow := func(did string, bounds mygo.Rectangle, st *OverlayStore) *mygo.Window {
+			w := mygo.NewWindow(OverlayWindowOptions(did, bounds, st))
+			w.SetContentProtection(true)
+			w.SetVisibleOnAllWorkspaces(true)
+			w.SetIgnoreMouseEvents(true)
+			overlayWins[did] = w
+
+			var shown atomic.Bool
+			shown.Store(st.ShouldShow())
+			var syncQueued atomic.Bool
+			unsub := st.Subscribe(func() {
+				if quitting.Load() {
+					return
+				}
+				want := st.ShouldShow()
+				if want == shown.Load() {
+					return
+				}
+				if !syncQueued.CompareAndSwap(false, true) {
+					return
+				}
+				mygo.RunOnMain(func() {
+					syncQueued.Store(false)
+					if quitting.Load() || overlayWins[did] != w {
+						return
+					}
+					curWant := st.ShouldShow()
+					if curWant == shown.Load() {
+						return
+					}
+					if curWant {
+						w.SetContentProtection(true)
+						w.SetVisibleOnAllWorkspaces(true)
+						w.SetIgnoreMouseEvents(true)
+						w.Show()
+						shown.Store(true)
+					} else {
+						w.Hide()
+						shown.Store(false)
+					}
+				})
+			})
+			overlayUnsubs = append(overlayUnsubs, unsub)
+			return w
+		}
+
 		rebuildOverlaysOnMain := func() {
+			clearOverlaySubscriptions()
 			for id, w := range overlayWins {
 				if w != nil {
 					w.Destroy()
@@ -918,10 +993,7 @@ func (a *DesktopApp) Run() error {
 			if len(displays) == 0 {
 				if st, ok := a.OverlayManager.StoreFor(tutor.SandboxFlyerDisplayID); ok {
 					a.Overlay = st
-					w := mygo.NewWindow(OverlayWindowOptions(tutor.SandboxFlyerDisplayID, primaryBounds, st))
-					w.SetContentProtection(true)
-					w.SetVisibleOnAllWorkspaces(true)
-					overlayWins[tutor.SandboxFlyerDisplayID] = w
+					bindOverlayWindow(tutor.SandboxFlyerDisplayID, primaryBounds, st)
 				}
 				return
 			}
@@ -932,10 +1004,7 @@ func (a *DesktopApp) Run() error {
 					continue
 				}
 				ovBounds := selectOverlayBounds(d)
-				w := mygo.NewWindow(OverlayWindowOptions(did, ovBounds, st))
-				w.SetContentProtection(true)
-				w.SetVisibleOnAllWorkspaces(true)
-				overlayWins[did] = w
+				bindOverlayWindow(did, ovBounds, st)
 				if d.Primary {
 					a.Overlay = st
 					a.sandboxMu.Lock()
