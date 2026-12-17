@@ -71,7 +71,7 @@ python3 - packaging/windows/AppxManifest.xml.tmpl "${STAGE_DIR}/AppxManifest.xml
 import sys, xml.etree.ElementTree as ET
 src, dst, pub, ver, arch = sys.argv[1:6]
 ET.register_namespace("", "http://schemas.microsoft.com/appx/manifest/foundation/windows10")
-ET.register_namespace("uap", "http://schemas.microsoft.com/appx/manifest/foundation/windows10/uap")
+ET.register_namespace("uap", "http://schemas.microsoft.com/appx/manifest/uap/windows10")
 ET.register_namespace("rescap", "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities")
 tree = ET.parse(src)
 root = tree.getroot()

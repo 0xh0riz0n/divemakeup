@@ -166,6 +166,9 @@ func shortTempDir(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
+	if resolved, rErr := filepath.EvalSymlinks(dir); rErr == nil && resolved != "" {
+		dir = resolved
+	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
 }
@@ -210,6 +213,9 @@ func makeFakeBins(t *testing.T, dir string) (launcherBin, diveBin, brokerBin, ap
 		p := filepath.Join(dir, name+ext)
 		if err := os.WriteFile(p, []byte("stub"), 0o755); err != nil {
 			t.Fatalf("write fake bin %s: %v", name, err)
+		}
+		if resolved, rErr := filepath.EvalSymlinks(p); rErr == nil && resolved != "" {
+			return resolved
 		}
 		return p
 	}
