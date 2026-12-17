@@ -26,6 +26,7 @@ import (
 	"github.com/web-casa/divemakeup/internal/engine/realtime"
 	"github.com/web-casa/divemakeup/internal/engine/tutor"
 	"github.com/web-casa/divemakeup/internal/media"
+	"github.com/web-casa/divemakeup/internal/media/speech"
 	"github.com/web-casa/divemakeup/internal/platform/observe"
 	"github.com/web-casa/divemakeup/internal/ports"
 	"github.com/web-casa/divemakeup/internal/privacy"
@@ -218,9 +219,63 @@ func DefaultProviderBuilder(policy config.SessionPolicy, secrets config.SecretRe
 				return nil, config.ErrSecretStoreUnsupported
 			}
 		}
+		spCfg := policy.Speech()
+		customHost := normalizedHostFromURL(policy.Endpoint())
+		var sttClient speech.Transcriber
+		if spCfg.CanTranscribeAudio() {
+			sttHost := normalizedHostFromURL(spCfg.STTBaseURL)
+			if c, err := speech.NewSTTClient(speech.STTConfig{
+				BaseURL: spCfg.STTBaseURL,
+				Model:   spCfg.STTModel,
+				APIKeyFunc: func() ([]byte, error) {
+					if secrets == nil {
+						return nil, config.ErrSecretNotFound
+					}
+					if k, err := secrets.Get(config.SecretKeySTTAPIKey); err == nil && len(k) > 0 {
+						return k, nil
+					}
+					// Pi P1-2: ONLY reuse Custom primary key if host strictly matches (never leak cross-vendor keys!).
+					if customHost != "" && sttHost == customHost {
+						return secrets.Get(config.SecretKeyCustomAPIKey)
+					}
+					return nil, config.ErrSecretNotFound
+				},
+			}); err == nil {
+				sttClient = c
+			}
+		}
+		var ttsClient *speech.TTSClient
+		if spCfg.TTSEnabled && spCfg.EffectiveTTSProvider() != config.SpeechTTSNone && strings.TrimSpace(spCfg.TTSBaseURL) != "" {
+			ttsHost := normalizedHostFromURL(spCfg.TTSBaseURL)
+			if c, err := speech.NewTTSClient(speech.TTSConfig{
+				BaseURL: spCfg.TTSBaseURL,
+				Model:   spCfg.TTSModel,
+				Voice:   spCfg.TTSVoice,
+				Speed:   spCfg.TTSSpeed,
+				APIKeyFunc: func() ([]byte, error) {
+					if secrets == nil {
+						return nil, config.ErrSecretNotFound
+					}
+					if k, err := secrets.Get(config.SecretKeyTTSAPIKey); err == nil && len(k) > 0 {
+						return k, nil
+					}
+					// Pi P1-2: ONLY reuse Custom primary key if host strictly matches.
+					if customHost != "" && ttsHost == customHost {
+						return secrets.Get(config.SecretKeyCustomAPIKey)
+					}
+					return nil, config.ErrSecretNotFound
+				},
+			}); err == nil {
+				ttsClient = c
+			}
+		}
 		return customprov.NewProvider(customprov.Options{
-			Secrets: secrets,
-			Budget:  budget,
+			Secrets:         secrets,
+			Budget:          budget,
+			DisableThinking: policy.DisableThinking(),
+			ReasoningEffort: policy.ReasoningEffort(),
+			STT:             sttClient,
+			TTS:             ttsClient,
 		})
 	default:
 		return nil, fmt.Errorf("session: unsupported provider %q", policy.Provider())
@@ -433,6 +488,77 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 			return nil, err
 		}
 		opts.L2Structured = eng
+		return decision.NewRouter(opts), nil
+
+	case config.DecisionBackendOpenAI:
+		ep, err := config.VerifyCustomHTTPEndpoint(cfg.OpenAIURL)
+		if err != nil {
+			return nil, err
+		}
+		isOfficialOpenAIHost := normalizedHostFromURL(ep) == "api.openai.com"
+		eng, err := decision.NewOpenAIDecisionEngine(decision.OpenAIDecisionOptions{
+			Name:        "openai_decisions",
+			BaseURL:     ep,
+			Model:       cfg.ActiveModel(),
+			SupportsImg: true,
+			SecretFunc: func() ([]byte, error) {
+				if secrets == nil {
+					if config.IsLoopbackEndpoint(ep) {
+						return nil, nil
+					}
+					return nil, config.ErrSecretStoreUnsupported
+				}
+				if k, err := secrets.Get(config.SecretKeyDecisionOpenAIAPIKey); err == nil && len(k) > 0 {
+					return k, nil
+				}
+				// Pi P1-3: ONLY fall back to primary OpenAI key when targeting official api.openai.com!
+				if isOfficialOpenAIHost {
+					if k, err := secrets.Get(config.SecretKeyOpenAIAPIKey); err == nil && len(k) > 0 {
+						return k, nil
+					}
+				}
+				if config.IsLoopbackEndpoint(ep) {
+					return nil, nil
+				}
+				return nil, config.ErrSecretNotFound
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		opts.L1Dedicated = eng
+		return decision.NewRouter(opts), nil
+
+	case config.DecisionBackendJev:
+		ep, err := config.VerifyCustomHTTPEndpoint(cfg.JevURL)
+		if err != nil {
+			return nil, err
+		}
+		eng, err := decision.NewOpenAIDecisionEngine(decision.OpenAIDecisionOptions{
+			Name:        "jev",
+			BaseURL:     ep,
+			Model:       cfg.ActiveModel(),
+			SupportsImg: false,
+			SecretFunc: func() ([]byte, error) {
+				if secrets == nil {
+					if config.IsLoopbackEndpoint(ep) {
+						return nil, nil
+					}
+					return nil, config.ErrSecretStoreUnsupported
+				}
+				if k, err := secrets.Get(config.SecretKeyDecisionJevAPIKey); err == nil && len(k) > 0 {
+					return k, nil
+				}
+				if config.IsLoopbackEndpoint(ep) {
+					return nil, nil
+				}
+				return nil, config.ErrSecretNotFound
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		opts.L1Dedicated = eng
 		return decision.NewRouter(opts), nil
 
 	default:
@@ -1326,8 +1452,8 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 		c.emitIssue(control.NewIssue(control.IssueScreenPermissionRequired))
 		return errors.New("session: screen recording permission required")
 	}
-	// Custom HTTP models do not accept raw PCM16 audio input; enforce honest audio capability gate (Astra R07).
-	providerSupportsAudio := cfg.Provider.Active != config.ProviderCustom
+	// Custom HTTP models accept audio ONLY when standalone STT is configured (Astra R07 + v0.3.0 STT).
+	providerSupportsAudio := cfg.Provider.Active != config.ProviderCustom || cfg.Speech.CanTranscribeAudio()
 	micAllowed := providerSupportsAudio && cfg.Audio.MicEnabled && perms.MicGranted()
 	micAdvisoryNeeded := providerSupportsAudio && cfg.Audio.MicEnabled && !perms.MicGranted()
 
@@ -1719,7 +1845,7 @@ func (c *SessionCore) BeginPTT(source PTTSource) (uint64, error) {
 			})
 			return 0, ErrPTTBlockedSafety
 		}
-		if pol.Provider() == config.ProviderCustom {
+		if pol.Provider() == config.ProviderCustom && !pol.Speech().CanTranscribeAudio() {
 			c.emitIssue(control.Issue{
 				Code:      control.IssueMicPermissionDenied,
 				Severity:  control.IssueSeverityInfo,

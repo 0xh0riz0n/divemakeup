@@ -24,6 +24,7 @@ import (
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/dsl"
 	"github.com/web-casa/divemakeup/internal/engine/realtime"
+	"github.com/web-casa/divemakeup/internal/media/speech"
 )
 
 const (
@@ -63,10 +64,14 @@ var _ realtime.Provider = (*Provider)(nil)
 
 // Options configures a single-use custom HTTP multimodal Tutor provider.
 type Options struct {
-	Secrets      config.SecretReader
-	Budget       *control.SessionBudget
-	Instructions string
-	TurnTimeout  time.Duration
+	Secrets         config.SecretReader
+	Budget          *control.SessionBudget
+	Instructions    string
+	TurnTimeout     time.Duration
+	DisableThinking bool               // Passes think:false for Ollama/Qwen3/DeepSeek reasoning suppression (v0.3.0).
+	ReasoningEffort string             // Optional reasoning_effort ("none","low","medium","high").
+	STT             speech.Transcriber // Optional standalone STT unlocking voice PTT/Hands-Free for Custom models.
+	TTS             *speech.TTSClient  // Optional standalone TTS unlocking spoken playback for Custom models.
 }
 
 type chatHistoryItem struct {
@@ -140,8 +145,8 @@ func (p *Provider) Capabilities() realtime.ProviderCapabilities {
 	return realtime.ProviderCapabilities{
 		SupportsOnDemandTurnImage:     true,
 		SupportsContinuousVideo:       false,
-		SupportsAudioInput:            false,
-		SupportsAudioOutput:           false,
+		SupportsAudioInput:            p.opts.STT != nil,
+		SupportsAudioOutput:           p.opts.TTS != nil,
 		SupportsStructuredAnnotations: true,
 		SupportsSessionResumption:     false,
 		SupportsResponseCancel:        true,
@@ -217,9 +222,9 @@ func (p *Provider) Connect(_ context.Context, policy config.SessionPolicy) error
 	return nil
 }
 
-// SubmitTurn sends the current screenshot + prompt to the configured OpenAI- or Anthropic-compatible API.
+// SubmitTurn sends the current screenshot + prompt (or STT-transcribed audio) to the configured OpenAI- or Anthropic-compatible API.
 func (p *Provider) SubmitTurn(ctx context.Context, in realtime.TurnInput) error {
-	if len(in.AudioPCM16) > 0 && strings.TrimSpace(in.Text) == "" {
+	if len(in.AudioPCM16) > 0 && strings.TrimSpace(in.Text) == "" && p.opts.STT == nil {
 		return ErrAudioInputNotSupported
 	}
 	p.mu.Lock()
@@ -281,7 +286,33 @@ func (p *Provider) runTurn(turnCtx, parentCtx context.Context, sid, baseURL stri
 	}
 	defer config.ZeroBytes(apiKey)
 
-	userText := strings.TrimSpace(in.Text)
+	rawUserText := strings.TrimSpace(in.Text)
+	if rawUserText == "" && len(in.AudioPCM16) > 0 && p.opts.STT != nil {
+		var flat bytes.Buffer
+		for _, ch := range in.AudioPCM16 {
+			_, _ = flat.Write(ch)
+		}
+		if flat.Len() > 0 {
+			transcribed, sttErr := p.opts.STT.Transcribe(turnCtx, flat.Bytes(), 16000)
+			if sttErr != nil {
+				if p.isEpochRevokedOrClosed(in.Epoch) || errors.Is(parentCtx.Err(), context.Canceled) {
+					return
+				}
+				p.emitIfEpochValid(in.Epoch, realtime.Event{
+					Kind:       realtime.EventError,
+					SessionID:  sid,
+					Epoch:      in.Epoch,
+					TurnID:     in.TurnID,
+					ObservedAt: time.Now(),
+					ReasonCode: "stt_failed",
+					Err:        sttErr,
+				})
+				return
+			}
+			rawUserText = strings.TrimSpace(transcribed)
+		}
+	}
+	userText := rawUserText
 	if userText == "" {
 		userText = "Please look at my screen and guide me."
 	}
@@ -359,7 +390,7 @@ func (p *Provider) runTurn(turnCtx, parentCtx context.Context, sid, baseURL stri
 	p.mu.Lock()
 	if in.Epoch > p.revokedEpoch && !p.closed {
 		p.history = append(p.history,
-			chatHistoryItem{Role: "user", Text: strings.TrimSpace(in.Text)},
+			chatHistoryItem{Role: "user", Text: rawUserText},
 			chatHistoryItem{Role: "assistant", Text: cleanText},
 		)
 		if len(p.history) > maxHistoryTurns*2 {
@@ -396,6 +427,18 @@ func (p *Provider) runTurn(turnCtx, parentCtx context.Context, sid, baseURL stri
 			ObservedAt: time.Now(),
 			Text:       cleanText,
 		})
+		if p.opts.TTS != nil && !p.isEpochRevokedOrClosed(in.Epoch) {
+			if pcm, ttsErr := p.opts.TTS.SynthesizePCM24k(turnCtx, cleanText); ttsErr == nil && len(pcm) > 0 {
+				p.emitIfEpochValid(in.Epoch, realtime.Event{
+					Kind:       realtime.EventAudioDelta,
+					SessionID:  sid,
+					Epoch:      in.Epoch,
+					TurnID:     in.TurnID,
+					ObservedAt: time.Now(),
+					AudioPCM16: pcm,
+				})
+			}
+		}
 	}
 	if inTok > 0 || outTok > 0 {
 		estUSD := float64(inTok)*0.000003 + float64(outTok)*0.000012
@@ -446,11 +489,18 @@ func (p *Provider) callOpenAI(ctx context.Context, baseURL, model string, apiKey
 		messages = append(messages, map[string]any{"role": "user", "content": userText})
 	}
 
-	bodyBytes, err := json.Marshal(map[string]any{
+	payloadObj := map[string]any{
 		"model":      model,
 		"messages":   messages,
 		"max_tokens": defaultMaxReplyTokens,
-	})
+	}
+	if p.opts.DisableThinking {
+		payloadObj["think"] = false
+	}
+	if eff := strings.ToLower(strings.TrimSpace(p.opts.ReasoningEffort)); eff != "" {
+		payloadObj["reasoning_effort"] = eff
+	}
+	bodyBytes, err := json.Marshal(payloadObj)
 	if err != nil {
 		return "", 0, 0, err
 	}
@@ -658,6 +708,14 @@ func (p *Provider) Close() error {
 		cancel()
 	}
 	p.wg.Wait()
+	if p.opts.STT != nil {
+		if closer, ok := p.opts.STT.(interface{ Close() }); ok {
+			closer.Close()
+		}
+	}
+	if p.opts.TTS != nil {
+		p.opts.TTS.Close()
+	}
 	if p.httpClient != nil {
 		p.httpClient.CloseIdleConnections()
 	}

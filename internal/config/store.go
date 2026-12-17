@@ -227,6 +227,10 @@ var forbiddenInlineSecretKeys = map[string]struct{}{
 	"private_key":    {},
 	"resume_handle":  {},
 	"session_secret": {},
+	"stt_path_token": {},
+	"proxy_secret":   {},
+	"secret_path":    {},
+	"cli_token":      {},
 }
 
 func hasForbiddenSecretKey(v any) bool {

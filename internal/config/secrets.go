@@ -21,6 +21,11 @@ const (
 	SecretKeyDecisionGeminiAPIKey SecretKey = "decision.gemini.api_key"
 	SecretKeyDecisionClefAPIKey   SecretKey = "decision.clef.api_key"
 	SecretKeyDecisionCustomAPIKey SecretKey = "decision.custom.api_key"
+	SecretKeyDecisionOpenAIAPIKey SecretKey = "decision.openai.api_key"
+	SecretKeyDecisionJevAPIKey    SecretKey = "decision.jev.api_key"
+	SecretKeyGroundingAPIKey      SecretKey = "grounding.api_key"
+	SecretKeySTTAPIKey            SecretKey = "speech.stt.api_key"
+	SecretKeyTTSAPIKey            SecretKey = "speech.tts.api_key"
 	SecretKeyPlannerAPIKey        SecretKey = "planner.api_key"
 	SecretKeyGeminiResumeHandle   SecretKey = "session.gemini.resume_handle"
 )
@@ -35,6 +40,11 @@ func (k SecretKey) Valid() bool {
 		SecretKeyDecisionGeminiAPIKey,
 		SecretKeyDecisionClefAPIKey,
 		SecretKeyDecisionCustomAPIKey,
+		SecretKeyDecisionOpenAIAPIKey,
+		SecretKeyDecisionJevAPIKey,
+		SecretKeyGroundingAPIKey,
+		SecretKeySTTAPIKey,
+		SecretKeyTTSAPIKey,
 		SecretKeyPlannerAPIKey,
 		SecretKeyGeminiResumeHandle:
 		return true

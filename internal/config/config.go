@@ -46,8 +46,8 @@ var (
 	// ErrUnsupportedSchemaVersion reports a config file written by a newer/unknown schema version.
 	ErrUnsupportedSchemaVersion = errors.New("config: unsupported schema version")
 
-	// ErrDisallowedEndpoint reports an unverified or non-wss provider endpoint.
-	ErrDisallowedEndpoint = errors.New("config: only official verified wss:// endpoints are allowed in M1")
+	// ErrDisallowedEndpoint reports an unverified or non-wss/non-https provider endpoint.
+	ErrDisallowedEndpoint = errors.New("config: only official verified wss:// or allowed https:// endpoints are permitted")
 
 	// ErrInlineSecretForbidden reports an attempt to persist raw secrets inside config.json.
 	ErrInlineSecretForbidden = errors.New("config: inline secrets are forbidden in config.json; use OS secret store")
@@ -101,6 +101,69 @@ const (
 	DecisionBackendGemini     DecisionBackend = "gemini"
 	DecisionBackendClef       DecisionBackend = "clef"
 	DecisionBackendStructured DecisionBackend = "structured"
+	DecisionBackendOpenAI     DecisionBackend = "openai_decisions"
+	DecisionBackendJev        DecisionBackend = "jev"
+)
+
+// VerifyMode selects post-action & high-risk verification depth (v0.3.0).
+type VerifyMode string
+
+const (
+	VerifyModeOSOnly         VerifyMode = "os_only"
+	VerifyModeOSThenVLM      VerifyMode = "os_then_vlm"
+	VerifyModeDualBrainBlind VerifyMode = "dual_brain_blind"
+)
+
+// GroundingMode selects how semantic targets (@"target") resolve to screen coordinates.
+type GroundingMode string
+
+const (
+	GroundingModeVLMOnly   GroundingMode = "vlm_only"
+	GroundingModeAXThenVLM GroundingMode = "ax_then_vlm"
+	GroundingModeAXOnly    GroundingMode = "ax_only"
+)
+
+// AXGroundingSupported gates ax_only validation until native AX/UIA observation lands (Phase 2 / v0.3.1, Pi P1-8).
+// Keeping this false in Phase 1 prevents silent fallback to sending screenshots when a user picks ax_only.
+const AXGroundingSupported = false
+
+// SpeechSTTProvider identifies the standalone speech-to-text backend for non-Realtime providers.
+type SpeechSTTProvider string
+
+const (
+	SpeechSTTNone         SpeechSTTProvider = "none"
+	SpeechSTTOpenAICompat SpeechSTTProvider = "openai_compat"
+	SpeechSTTLocalWhisper SpeechSTTProvider = "local_whisper"
+)
+
+// SpeechTTSProvider identifies the standalone text-to-speech backend for non-Realtime providers.
+type SpeechTTSProvider string
+
+const (
+	SpeechTTSNone         SpeechTTSProvider = "none"
+	SpeechTTSOpenAICompat SpeechTTSProvider = "openai_compat"
+	SpeechTTSLocalHTTP    SpeechTTSProvider = "local_http"
+)
+
+// CLIBridgeKind selects an optional vendor-official read-only CLI subscription bridge
+// executed EXCLUSIVELY inside cmd/dive-runtime (ADR-0006).
+type CLIBridgeKind string
+
+const (
+	CLIBridgeNone   CLIBridgeKind = ""
+	CLIBridgeCodex  CLIBridgeKind = "codex"
+	CLIBridgeClaude CLIBridgeKind = "claude"
+)
+
+// ProfileID selects a 1-click multi-tier model preset bundle.
+type ProfileID string
+
+const (
+	ProfileCustom        ProfileID = "custom"
+	ProfileLocalPrivacy  ProfileID = "local_privacy"
+	ProfileHybridValue   ProfileID = "hybrid_value"
+	ProfileCloudFlagship ProfileID = "cloud_flagship"
+	ProfileOfflineTutor  ProfileID = "offline_tutor"
 )
 
 // QwenRegion selects an official verified Alibaba Cloud DashScope realtime endpoint.
@@ -132,9 +195,15 @@ const (
 	OpenAIRealtimePath     = "/v1/realtime"
 	EndpointOpenAIRealtime = "wss://api.openai.com" + OpenAIRealtimePath
 
+	OpenAIResponsesWSPath     = "/v1/responses"
+	EndpointOpenAIResponsesWS = "wss://api.openai.com" + OpenAIResponsesWSPath
+
+	OpenRouterRealtimePath     = "/api/v1/realtime"
+	EndpointOpenRouterRealtime = "wss://openrouter.ai" + OpenRouterRealtimePath
+
 	DefaultQwenModel               = "qwen3.8-omni-flash-realtime"
 	DefaultGeminiModel             = "gemini-4-live"
-	DefaultOpenAIModel             = "gpt-realtime"
+	DefaultOpenAIModel             = "gpt-realtime-2.1"
 	DefaultCustomProtocol          = CustomProtocolOpenAI
 	DefaultCustomBaseURL           = "https://api.openai.com/v1"
 	DefaultCustomModel             = "gpt-5.4"
@@ -142,9 +211,22 @@ const (
 	DefaultDecisionClefModel       = "@cf/cloudflare/clef-flash"
 	DefaultDecisionStructuredURL   = "https://api.deepseek.com/v1"
 	DefaultDecisionStructuredModel = "deepseek-chat"
+	DefaultDecisionOpenAIURL       = "https://api.openai.com/v1"
+	DefaultDecisionOpenAIModel     = "gpt-6-luna"
+	DefaultDecisionJevURL          = "https://openrouter.ai/api/v1"
+	DefaultDecisionJevModel        = "typesafe/jev-1.14"
+	DefaultGroundingBaseURL        = "http://127.0.0.1:11434/v1"
+	DefaultGroundingModel          = "qwen2.5vl:7b"
+	DefaultSTTBaseURL              = "http://127.0.0.1:8178/v1"
+	DefaultSTTModel                = "whisper-1"
+	DefaultTTSBaseURL              = "https://api.openai.com/v1"
+	DefaultTTSModel                = "gpt-4o-mini-tts"
+	DefaultTTSVoice                = "alloy"
 	DefaultPlannerProtocol         = CustomProtocolOpenAI
 	DefaultPlannerBaseURL          = "https://api.deepseek.com/v1"
 	DefaultPlannerModel            = "deepseek-chat"
+	DefaultServerVADSilenceMS      = 320
+	DefaultSpeculativePrestartMS   = 120
 )
 
 // ShareConfig controls display sharing defaults. Zero-value ShareMode fails closed.
@@ -202,49 +284,104 @@ type UIConfig struct {
 
 // ProviderConfig selects the cloud, custom, or local sandbox simulator backend without ever storing raw API keys.
 type ProviderConfig struct {
-	Active         ProviderID     `json:"active"`
-	QwenRegion     QwenRegion     `json:"qwen_region"`
-	QwenModel      string         `json:"qwen_model"`
-	WorkspaceID    string         `json:"workspace_id,omitempty"`
-	GeminiModel    string         `json:"gemini_model"`
-	OpenAIModel    string         `json:"openai_model,omitempty"`
-	CustomProtocol CustomProtocol `json:"custom_protocol,omitempty"`
-	CustomBaseURL  string         `json:"custom_base_url,omitempty"`
-	CustomModel    string         `json:"custom_model,omitempty"`
+	Active             ProviderID     `json:"active"`
+	QwenRegion         QwenRegion     `json:"qwen_region"`
+	QwenModel          string         `json:"qwen_model"`
+	WorkspaceID        string         `json:"workspace_id,omitempty"`
+	GeminiModel        string         `json:"gemini_model"`
+	OpenAIModel        string         `json:"openai_model,omitempty"`
+	OpenRouterRealtime bool           `json:"openrouter_realtime,omitempty"`
+	OpenAIResponsesWS  bool           `json:"openai_responses_ws,omitempty"`
+	CustomProtocol     CustomProtocol `json:"custom_protocol,omitempty"`
+	CustomBaseURL      string         `json:"custom_base_url,omitempty"`
+	CustomModel        string         `json:"custom_model,omitempty"`
+	DisableThinking    bool           `json:"disable_thinking,omitempty"`
+	ReasoningEffort    string         `json:"reasoning_effort,omitempty"` // "", "none", "low", "medium", "high"
+	AllowOllamaRemote  bool           `json:"allow_ollama_remote,omitempty"`
 }
 
 // DecisionConfig configures the optional L1 fast decision model layer (Gemini Decision 2,
-// Cloudflare Workers AI Clef, or OpenAI-compatible fast structured models such as DeepSeek/Nemotron).
+// Cloudflare Workers AI Clef, OpenAI /v1/decisions, TypeSafe Jev, or OpenAI-compatible structured models)
+// plus post-action verification depth (VerifyMode).
 type DecisionConfig struct {
 	Strategy        DecisionStrategy `json:"strategy,omitempty"`
 	Backend         DecisionBackend  `json:"backend,omitempty"`
+	VerifyMode      VerifyMode       `json:"verify_mode,omitempty"`
 	GeminiModel     string           `json:"gemini_model,omitempty"`
 	ClefAccountID   string           `json:"clef_account_id,omitempty"`
 	ClefModel       string           `json:"clef_model,omitempty"`
 	StructuredURL   string           `json:"structured_base_url,omitempty"`
 	StructuredModel string           `json:"structured_model,omitempty"`
+	OpenAIURL       string           `json:"openai_base_url,omitempty"`
+	OpenAIModel     string           `json:"openai_model,omitempty"`
+	JevURL          string           `json:"jev_base_url,omitempty"`
+	JevModel        string           `json:"jev_model,omitempty"`
 }
 
-// PlannerConfig configures an independent general-purpose reasoning/planning LLM (L3 Planner,
-// e.g. DeepSeek, Claude, GPT, OpenRouter, or local Ollama) for complex multi-step tasks and controlled execution.
-type PlannerConfig struct {
+// GroundingConfig configures the dedicated L2 visual grounding / motor tier (UI-TARS, GUI-Actor,
+// Dexter, or OpenAI-compatible VLM sidecar) coordinated with native AX/UIA (v0.3.0+).
+type GroundingConfig struct {
 	Enabled  bool           `json:"enabled,omitempty"`
+	Mode     GroundingMode  `json:"mode,omitempty"`
 	Protocol CustomProtocol `json:"protocol,omitempty"`
 	BaseURL  string         `json:"base_url,omitempty"`
 	Model    string         `json:"model,omitempty"`
 }
 
+// SpeechConfig configures standalone STT/TTS HTTP adapters (unlocking voice interaction for
+// DeepSeek/Claude/OpenRouter/Ollama) plus Realtime output modality, voice, and VAD tuning.
+type SpeechConfig struct {
+	STTEnabled          bool              `json:"stt_enabled,omitempty"`
+	STTProvider         SpeechSTTProvider `json:"stt_provider,omitempty"`
+	STTBaseURL          string            `json:"stt_base_url,omitempty"`
+	STTModel            string            `json:"stt_model,omitempty"`
+	SpeculativePrestart int               `json:"speculative_prestart_ms,omitempty"`
+	TTSEnabled          bool              `json:"tts_enabled,omitempty"`
+	TTSProvider         SpeechTTSProvider `json:"tts_provider,omitempty"`
+	TTSBaseURL          string            `json:"tts_base_url,omitempty"`
+	TTSModel            string            `json:"tts_model,omitempty"`
+	TTSVoice            string            `json:"tts_voice,omitempty"`
+	TTSSpeed            float64           `json:"tts_speed,omitempty"`
+	RealtimeTextOnly    bool              `json:"realtime_text_only,omitempty"`
+	RealtimeVoice       string            `json:"realtime_voice,omitempty"`
+	ServerVADSilenceMS  int               `json:"server_vad_silence_ms,omitempty"`
+}
+
+// FallbackConfig configures automatic transient retry / downgrade behavior on 429 or timeout.
+type FallbackConfig struct {
+	Enabled          bool       `json:"enabled,omitempty"`
+	FallbackProvider ProviderID `json:"fallback_provider,omitempty"`
+	MaxRetries       int        `json:"max_retries,omitempty"`
+}
+
+// PlannerConfig configures an independent general-purpose reasoning/planning LLM (L3 Planner,
+// e.g. DeepSeek, Claude, GPT, OpenRouter, local Ollama, or ADR-0006 CLI subscription bridge)
+// for complex multi-step tasks and controlled execution.
+type PlannerConfig struct {
+	Enabled         bool           `json:"enabled,omitempty"`
+	Protocol        CustomProtocol `json:"protocol,omitempty"`
+	BaseURL         string         `json:"base_url,omitempty"`
+	Model           string         `json:"model,omitempty"`
+	DisableThinking bool           `json:"disable_thinking,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	CLIBridge       CLIBridgeKind  `json:"cli_bridge,omitempty"`
+}
+
 // Config is the persisted, secret-free Dive Makeup application configuration (Schema v1).
 type Config struct {
-	SchemaVersion int            `json:"schema_version"`
-	Provider      ProviderConfig `json:"provider"`
-	Decision      DecisionConfig `json:"decision,omitempty"`
-	Planner       PlannerConfig  `json:"planner,omitempty"`
-	Share         ShareConfig    `json:"share"`
-	Audio         AudioConfig    `json:"audio"`
-	Privacy       PrivacyConfig  `json:"privacy"`
-	Budget        BudgetConfig   `json:"budget"`
-	UI            UIConfig       `json:"ui"`
+	SchemaVersion int             `json:"schema_version"`
+	Profile       ProfileID       `json:"profile,omitempty"`
+	Provider      ProviderConfig  `json:"provider"`
+	Decision      DecisionConfig  `json:"decision,omitempty"`
+	Grounding     GroundingConfig `json:"grounding,omitempty"`
+	Speech        SpeechConfig    `json:"speech,omitempty"`
+	Fallback      FallbackConfig  `json:"fallback,omitempty"`
+	Planner       PlannerConfig   `json:"planner,omitempty"`
+	Share         ShareConfig     `json:"share"`
+	Audio         AudioConfig     `json:"audio"`
+	Privacy       PrivacyConfig   `json:"privacy"`
+	Budget        BudgetConfig    `json:"budget"`
+	UI            UIConfig        `json:"ui"`
 }
 
 // DefaultConfig returns a conservative, safe-by-default M1 configuration:
@@ -253,23 +390,58 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		SchemaVersion: CurrentSchemaVersion,
+		Profile:       ProfileOfflineTutor,
 		Provider: ProviderConfig{
-			Active:         ProviderMock,
-			QwenRegion:     QwenRegionCN,
-			QwenModel:      DefaultQwenModel,
-			GeminiModel:    DefaultGeminiModel,
-			OpenAIModel:    DefaultOpenAIModel,
-			CustomProtocol: DefaultCustomProtocol,
-			CustomBaseURL:  DefaultCustomBaseURL,
-			CustomModel:    DefaultCustomModel,
+			Active:            ProviderMock,
+			QwenRegion:        QwenRegionCN,
+			QwenModel:         DefaultQwenModel,
+			GeminiModel:       DefaultGeminiModel,
+			OpenAIModel:       DefaultOpenAIModel,
+			CustomProtocol:    DefaultCustomProtocol,
+			CustomBaseURL:     DefaultCustomBaseURL,
+			CustomModel:       DefaultCustomModel,
+			AllowOllamaRemote: false,
 		},
 		Decision: DecisionConfig{
 			Strategy:        DecisionStrategyLocalFirst,
 			Backend:         DecisionBackendLocal,
+			VerifyMode:      VerifyModeOSOnly,
 			GeminiModel:     DefaultDecisionGeminiModel,
 			ClefModel:       DefaultDecisionClefModel,
 			StructuredURL:   DefaultDecisionStructuredURL,
 			StructuredModel: DefaultDecisionStructuredModel,
+			OpenAIURL:       DefaultDecisionOpenAIURL,
+			OpenAIModel:     DefaultDecisionOpenAIModel,
+			JevURL:          DefaultDecisionJevURL,
+			JevModel:        DefaultDecisionJevModel,
+		},
+		Grounding: GroundingConfig{
+			Enabled:  false,
+			Mode:     GroundingModeVLMOnly,
+			Protocol: CustomProtocolOpenAI,
+			BaseURL:  DefaultGroundingBaseURL,
+			Model:    DefaultGroundingModel,
+		},
+		Speech: SpeechConfig{
+			STTEnabled:          false,
+			STTProvider:         SpeechSTTNone,
+			STTBaseURL:          DefaultSTTBaseURL,
+			STTModel:            DefaultSTTModel,
+			SpeculativePrestart: DefaultSpeculativePrestartMS,
+			TTSEnabled:          false,
+			TTSProvider:         SpeechTTSNone,
+			TTSBaseURL:          DefaultTTSBaseURL,
+			TTSModel:            DefaultTTSModel,
+			TTSVoice:            DefaultTTSVoice,
+			TTSSpeed:            1.0,
+			RealtimeTextOnly:    false,
+			RealtimeVoice:       DefaultTTSVoice,
+			ServerVADSilenceMS:  DefaultServerVADSilenceMS,
+		},
+		Fallback: FallbackConfig{
+			Enabled:          false,
+			FallbackProvider: ProviderMock,
+			MaxRetries:       1,
 		},
 		Planner: PlannerConfig{
 			Enabled:  false,
@@ -363,7 +535,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: unsupported decision.strategy %q", ErrInvalidConfig, c.Decision.Strategy)
 	}
 	switch c.Decision.Backend {
-	case "", DecisionBackendLocal, DecisionBackendGemini, DecisionBackendClef, DecisionBackendStructured:
+	case "", DecisionBackendLocal, DecisionBackendGemini, DecisionBackendClef, DecisionBackendStructured, DecisionBackendOpenAI, DecisionBackendJev:
 	default:
 		return fmt.Errorf("%w: unsupported decision.backend %q", ErrInvalidConfig, c.Decision.Backend)
 	}
@@ -485,6 +657,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: unsupported theme %q", ErrInvalidConfig, c.UI.Theme)
 	}
 
+	if err := c.validateV030Extensions(); err != nil {
+		return err
+	}
+
 	if _, err := ResolveVerifiedEndpoint(c.Provider); err != nil {
 		return err
 	}
@@ -565,10 +741,20 @@ func (d DecisionConfig) EffectiveStrategy() DecisionStrategy {
 // EffectiveBackend returns the normalized L1 decision backend.
 func (d DecisionConfig) EffectiveBackend() DecisionBackend {
 	switch d.Backend {
-	case DecisionBackendLocal, DecisionBackendGemini, DecisionBackendClef, DecisionBackendStructured:
+	case DecisionBackendLocal, DecisionBackendGemini, DecisionBackendClef, DecisionBackendStructured, DecisionBackendOpenAI, DecisionBackendJev:
 		return d.Backend
 	default:
 		return DecisionBackendLocal
+	}
+}
+
+// EffectiveVerifyMode returns the normalized verification depth.
+func (d DecisionConfig) EffectiveVerifyMode() VerifyMode {
+	switch d.VerifyMode {
+	case VerifyModeOSOnly, VerifyModeOSThenVLM, VerifyModeDualBrainBlind:
+		return d.VerifyMode
+	default:
+		return VerifyModeOSOnly
 	}
 }
 
@@ -590,6 +776,16 @@ func (d DecisionConfig) ActiveModel() string {
 			return m
 		}
 		return DefaultDecisionStructuredModel
+	case DecisionBackendOpenAI:
+		if m := strings.TrimSpace(d.OpenAIModel); m != "" {
+			return m
+		}
+		return DefaultDecisionOpenAIModel
+	case DecisionBackendJev:
+		if m := strings.TrimSpace(d.JevModel); m != "" {
+			return m
+		}
+		return DefaultDecisionJevModel
 	default:
 		return "l0-local-heuristics"
 	}
@@ -604,19 +800,27 @@ func (d DecisionConfig) ActiveSecretKey() SecretKey {
 		return SecretKeyDecisionClefAPIKey
 	case DecisionBackendStructured:
 		return SecretKeyDecisionCustomAPIKey
+	case DecisionBackendOpenAI:
+		return SecretKeyDecisionOpenAIAPIKey
+	case DecisionBackendJev:
+		return SecretKeyDecisionJevAPIKey
 	default:
 		return ""
 	}
 }
 
 // KeyOptional reports whether the configured L1 decision backend can operate without its dedicated key
-// (L0 local, loopback structured LLM like Ollama, or Gemini Decision falling back to main Gemini key).
+// (L0 local, or loopback structured/openai/jev endpoint like Ollama/vLLM).
 func (d DecisionConfig) KeyOptional() bool {
 	switch d.EffectiveBackend() {
 	case DecisionBackendLocal:
 		return true
 	case DecisionBackendStructured:
 		return IsLoopbackEndpoint(d.StructuredURL)
+	case DecisionBackendOpenAI:
+		return IsLoopbackEndpoint(d.OpenAIURL)
+	case DecisionBackendJev:
+		return IsLoopbackEndpoint(d.JevURL)
 	default:
 		return false
 	}
@@ -754,15 +958,25 @@ func ResolveVerifiedEndpoint(p ProviderConfig) (string, error) {
 		}
 		return raw, nil
 	case ProviderGemini:
-		if err := VerifyOfficialWSSEndpoint(EndpointGeminiLive); err != nil {
+		ep := EndpointGeminiLive
+		if p.OpenRouterRealtime {
+			ep = EndpointOpenRouterRealtime
+		}
+		if err := VerifyOfficialWSSEndpoint(ep); err != nil {
 			return "", err
 		}
-		return EndpointGeminiLive, nil
+		return ep, nil
 	case ProviderOpenAI:
-		if err := VerifyOfficialWSSEndpoint(EndpointOpenAIRealtime); err != nil {
+		ep := EndpointOpenAIRealtime
+		if p.OpenRouterRealtime {
+			ep = EndpointOpenRouterRealtime
+		} else if p.OpenAIResponsesWS {
+			ep = EndpointOpenAIResponsesWS
+		}
+		if err := VerifyOfficialWSSEndpoint(ep); err != nil {
 			return "", err
 		}
-		return EndpointOpenAIRealtime, nil
+		return ep, nil
 	case ProviderCustom:
 		return VerifyCustomHTTPEndpoint(p.CustomBaseURL)
 	default:
@@ -770,12 +984,13 @@ func ResolveVerifiedEndpoint(p ProviderConfig) (string, error) {
 	}
 }
 
-var officialVerifiedHostPaths = map[string]string{
-	"dashscope.aliyuncs.com":            QwenRealtimePath,
-	"dashscope-intl.aliyuncs.com":       QwenRealtimePath,
-	"dashscope-us.aliyuncs.com":         QwenRealtimePath,
-	"generativelanguage.googleapis.com": GeminiLivePath,
-	"api.openai.com":                    OpenAIRealtimePath,
+var officialVerifiedHostPaths = map[string][]string{
+	"dashscope.aliyuncs.com":            {QwenRealtimePath},
+	"dashscope-intl.aliyuncs.com":       {QwenRealtimePath},
+	"dashscope-us.aliyuncs.com":         {QwenRealtimePath},
+	"generativelanguage.googleapis.com": {GeminiLivePath},
+	"api.openai.com":                    {OpenAIRealtimePath, OpenAIResponsesWSPath},
+	"openrouter.ai":                     {OpenRouterRealtimePath},
 }
 
 // IsLoopbackHost reports whether host refers exclusively to the local loopback interface
@@ -867,11 +1082,13 @@ func VerifyOfficialWSSEndpoint(raw string) error {
 	host := strings.ToLower(u.Hostname())
 	// Compare canonical EscapedPath() so percent-encoded separators (e.g. %2F, %2e) can never bypass path checks (Codex P2-05).
 	escapedPath := u.EscapedPath()
-	if wantPath, ok := officialVerifiedHostPaths[host]; ok {
-		if escapedPath == wantPath && u.Path == wantPath {
-			return nil
+	if wantPaths, ok := officialVerifiedHostPaths[host]; ok {
+		for _, wantPath := range wantPaths {
+			if escapedPath == wantPath && u.Path == wantPath {
+				return nil
+			}
 		}
-		return fmt.Errorf("%w: endpoint path is not in M1 official allowlist", ErrDisallowedEndpoint)
+		return fmt.Errorf("%w: endpoint path is not in verified official allowlist", ErrDisallowedEndpoint)
 	}
 	for _, suffix := range []string{Qwen38HostSuffixCN, Qwen38HostSuffixIntl} {
 		if strings.HasSuffix(host, suffix) && escapedPath == QwenRealtimePath && u.Path == QwenRealtimePath {

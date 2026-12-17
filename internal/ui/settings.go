@@ -38,7 +38,9 @@ type ModelsSubTab int
 const (
 	ModelsSubRealtime ModelsSubTab = iota
 	ModelsSubDecision
+	ModelsSubGrounding
 	ModelsSubPlanner
+	ModelsSubSpeech
 )
 
 // DisplayChoice represents one live display presented for explicit opt-in in Control Center.
@@ -140,6 +142,7 @@ type SettingsState struct {
 	PlannerTesting       *ui.Signal[bool]
 	PlannerConnText      *ui.Signal[string]
 	PlannerConnError     *ui.Signal[bool]
+	V030                 *V030ModelSection
 	Displays             *ui.Signal[*[]DisplayChoice]
 	ShareConfig          *ui.Signal[*config.ShareConfig]
 	MicEnabled           *ui.Signal[bool]
@@ -294,6 +297,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		PlannerTesting:          ui.NewSignal(false),
 		PlannerConnText:         ui.NewSignal(""),
 		PlannerConnError:        ui.NewSignal(false),
+		V030:                    NewV030ModelSection(cfg),
 		Displays:                ui.NewSignal(&dispCopy),
 		ShareConfig:             ui.NewSignal(&shareCopy),
 		MicEnabled:              ui.NewSignal(cfg.Audio.MicEnabled),
@@ -596,6 +600,9 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 	if st.PlannerKeyConfigured != nil && st.OnProviderChanged != nil {
 		st.PlannerKeyConfigured.Set(st.OnProviderChanged(config.SecretKeyPlannerAPIKey))
 	}
+	if st.V030 != nil {
+		st.V030.SyncFromConfig(clean)
+	}
 	st.setPlannerConnResult("", false)
 	shareCopy := clean.Share
 	st.ShareConfig.Set(&shareCopy)
@@ -680,6 +687,7 @@ func (st *SettingsState) ActiveDecisionSecretKey() config.SecretKey {
 
 // ApplyCustomPreset fills CustomProtocol, CustomBaseURL, and CustomModel from a quick preset.
 func (st *SettingsState) ApplyCustomPreset(p CustomModelPreset) {
+	st.ClearStaleKeyIfHostChanged(config.SecretKeyCustomAPIKey, p.BaseURL)
 	if st.CustomProtocol != nil {
 		st.CustomProtocol.Set(string(p.Protocol))
 	}
@@ -705,6 +713,7 @@ func (st *SettingsState) ApplyDecisionStructuredPreset(p CustomModelPreset) {
 
 // ApplyPlannerPreset fills PlannerProtocol, PlannerBaseURL, and PlannerModel from a quick preset.
 func (st *SettingsState) ApplyPlannerPreset(p CustomModelPreset) {
+	st.ClearStaleKeyIfHostChanged(config.SecretKeyPlannerAPIKey, p.BaseURL)
 	if st.PlannerProtocol != nil {
 		st.PlannerProtocol.Set(string(p.Protocol))
 	}
@@ -715,6 +724,28 @@ func (st *SettingsState) ApplyPlannerPreset(p CustomModelPreset) {
 		st.PlannerModel.Set(p.Model)
 	}
 	st.setPlannerConnResult("", false)
+}
+
+func targetVendorForSecretKey(st *SettingsState, sk config.SecretKey) string {
+	switch sk {
+	case config.SecretKeyOpenAIAPIKey, config.SecretKeyDecisionOpenAIAPIKey:
+		return "openai"
+	case config.SecretKeyGeminiAPIKey, config.SecretKeyDecisionGeminiAPIKey:
+		return "gemini"
+	case config.SecretKeyQwenAPIKey:
+		return "qwen"
+	case config.SecretKeyDecisionJevAPIKey:
+		return "openrouter"
+	case config.SecretKeyCustomAPIKey:
+		if st != nil && st.CustomProtocol != nil && config.CustomProtocol(st.CustomProtocol.Get()) == config.CustomProtocolAnthropic {
+			return "anthropic"
+		}
+	case config.SecretKeyPlannerAPIKey:
+		if st != nil && st.PlannerProtocol != nil && config.CustomProtocol(st.PlannerProtocol.Get()) == config.CustomProtocolAnthropic {
+			return "anthropic"
+		}
+	}
+	return ""
 }
 
 func (st *SettingsState) saveDraftSecret(sk config.SecretKey, draftSig *ui.Signal[string], configuredSig *ui.Signal[bool]) error {
@@ -729,6 +760,12 @@ func (st *SettingsState) saveDraftSecret(sk config.SecretKey, draftSig *ui.Signa
 	if sk == "" || len(raw) == 0 {
 		st.setFeedback(c.SettingsKeyEmpty, true)
 		return nil
+	}
+	if vendor := targetVendorForSecretKey(st, sk); vendor != "" {
+		if mismatch := config.CheckAPIKeyPrefix(vendor, raw); mismatch != nil {
+			st.setFeedback(v030Label(st.Lang.Get(), "prefix_mismatch"), true)
+			return config.ErrInvalidConfig
+		}
 	}
 	if st.OnSaveKey != nil {
 		if err := st.OnSaveKey(sk, raw); err != nil {
@@ -777,6 +814,12 @@ func (st *SettingsState) SaveAPIKeyFromDraft() error {
 	if sk == "" || len(raw) == 0 {
 		st.setFeedback(c.SettingsKeyEmpty, true)
 		return nil
+	}
+	if vendor := targetVendorForSecretKey(st, sk); vendor != "" {
+		if mismatch := config.CheckAPIKeyPrefix(vendor, raw); mismatch != nil {
+			st.setFeedback(v030Label(st.Lang.Get(), "prefix_mismatch"), true)
+			return config.ErrInvalidConfig
+		}
 	}
 	if st.OnSaveKey != nil {
 		if err := st.OnSaveKey(sk, raw); err != nil {
@@ -851,6 +894,9 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	if st.PlannerModel != nil {
 		cfg.Planner.Model = strings.TrimSpace(st.PlannerModel.Get())
 	}
+	if st.V030 != nil {
+		st.V030.ApplyToConfig(&cfg)
+	}
 
 	share := st.currentShareConfig()
 	if share.AuthorizedDisplayIDs == nil && (st.displaysEdited || share.DefaultShareMode != domain.ShareFollowActive) {
@@ -899,6 +945,7 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return config.Config{}, err
 	}
+	st.ReconcileHostBoundSecrets(cfg)
 	return cfg, nil
 }
 
@@ -1571,14 +1618,16 @@ func renderModelsTab(ctx *ui.Context, state *SettingsState, c Copy) {
 		sub = state.ModelsSub.Get()
 	}
 
-	// Title + Top 3-Tier Segmented Switcher on the SAME row (zero vertical height penalty!)
+	// Title + Top Multi-Tier Segmented Switcher on the SAME row
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Text(c.SettingsProviderSec).Style(stylePageTitle)
 		ui.Spacer()
 		renderSegmentedControl([]struct{ Value, Label string }{
 			{"realtime", c.ModelsSubRealtimeLabel},
 			{"decision", c.ModelsSubDecisionLabel},
+			{"grounding", v030Label(state.Lang.Get(), "sub_grounding")},
 			{"planner", c.ModelsSubPlannerLabel},
+			{"speech", v030Label(state.Lang.Get(), "sub_speech")},
 		}, modelsSubValue(sub), func(val string) {
 			if state.ModelsSub == nil {
 				return
@@ -1586,8 +1635,12 @@ func renderModelsTab(ctx *ui.Context, state *SettingsState, c Copy) {
 			switch val {
 			case "decision":
 				state.ModelsSub.Set(ModelsSubDecision)
+			case "grounding":
+				state.ModelsSub.Set(ModelsSubGrounding)
 			case "planner":
 				state.ModelsSub.Set(ModelsSubPlanner)
+			case "speech":
+				state.ModelsSub.Set(ModelsSubSpeech)
 			default:
 				state.ModelsSub.Set(ModelsSubRealtime)
 			}
@@ -1598,8 +1651,16 @@ func renderModelsTab(ctx *ui.Context, state *SettingsState, c Copy) {
 	case ModelsSubDecision:
 		renderDecisionModelSubTab(ctx, state, c)
 		return
+	case ModelsSubGrounding:
+		renderProfileStrip(state, c)
+		renderGroundingSubTab(ctx, state, c)
+		return
 	case ModelsSubPlanner:
 		renderPlannerModelSubTab(ctx, state, c)
+		return
+	case ModelsSubSpeech:
+		renderProfileStrip(state, c)
+		renderSpeechSubTab(ctx, state, c)
 		return
 	}
 
@@ -1610,8 +1671,12 @@ func modelsSubValue(sub ModelsSubTab) string {
 	switch sub {
 	case ModelsSubDecision:
 		return "decision"
+	case ModelsSubGrounding:
+		return "grounding"
 	case ModelsSubPlanner:
 		return "planner"
+	case ModelsSubSpeech:
+		return "speech"
 	default:
 		return "realtime"
 	}

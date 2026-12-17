@@ -168,6 +168,47 @@ for opt_pkg in ./internal/config ./internal/media ./internal/engine ./internal/a
   fi
 done
 
+# Relational gate (Pi P1-5): Fail closed if ANY top-level package directory under ./internal/
+# (other than explicitly UI-bound ./internal/ui and ./internal/adapters) is missing from ZERO_MYGO_PKGS.
+check_internal_pkg_coverage() {
+  local d base covered pkg
+  for d in ./internal/*; do
+    [[ -d "$d" ]] || continue
+    base="$(basename "$d")"
+    case "$base" in
+      ui|adapters) continue ;;
+    esac
+    covered=0
+    for pkg in "${ZERO_MYGO_PKGS[@]}"; do
+      if [[ "$pkg" == "./internal/${base}/..." || "$pkg" == "./internal/${base}" ]]; then
+        covered=1
+        break
+      fi
+    done
+    if [[ "$covered" -ne 1 ]]; then
+      echo "FAIL [Gate1-Coverage]: ./internal/${base} is not registered in ZERO_MYGO_PKGS (fail-closed relational check)" >&2
+      return 1
+    fi
+  done
+  for d in ./internal/adapters/*; do
+    [[ -d "$d" ]] || continue
+    base="$(basename "$d")"
+    [[ "$base" == "mygo" ]] && continue
+    covered=0
+    for pkg in "${ZERO_MYGO_PKGS[@]}"; do
+      if [[ "$pkg" == "./internal/adapters/${base}/..." || "$pkg" == "./internal/adapters/${base}" ]]; then
+        covered=1
+        break
+      fi
+    done
+    if [[ "$covered" -ne 1 ]]; then
+      echo "FAIL [Gate1-Coverage]: ./internal/adapters/${base} is not registered in ZERO_MYGO_PKGS (fail-closed relational check)" >&2
+      return 1
+    fi
+  done
+}
+check_internal_pkg_coverage
+
 PURE_CORE_PATTERNS=(
   ./internal/dsl/...
   ./internal/control/...
@@ -238,14 +279,21 @@ for target in "${TARGETS[@]}"; do
     check_forbidden_deps "Gate1:${target}" '^github\.com/egoist/mygo($|/)' "${ZERO_MYGO_PKGS[@]}"
     check_forbidden_deps "Gate2:${target}" '^(github\.com/web-casa/divemakeup/internal/(broker|input|executor|store|mcpserver|launcher|platform/takeover)|modernc\.org/sqlite)($|/)' ./cmd/dive
     check_dive_internal_allowlist "Gate2-Allowlist:${target}"
-    # ADR-0004 (Codex P2-14): Verify across the ENTIRE transitive dependency graph of ./cmd/dive that the ONLY
-    # package with a direct import of internal/ipc is the AST-audited internal/uiclient gateway!
+    # ADR-0004 (Codex P2-14) + ADR-0006 (Pi P1-5): Verify across the ENTIRE transitive dependency graph of ./cmd/dive that:
+    # (a) ZERO project packages under github.com/web-casa/divemakeup/ directly import os/exec;
+    # (b) the ONLY package with a direct import of internal/ipc is the AST-audited internal/uiclient gateway!
     if ! dive_graph_edges="$("$GO_BIN" list -deps -f '{{.ImportPath}} -> {{range .Imports}}{{.}} {{end}}' ./cmd/dive)"; then
       echo "FAIL [Gate2-ADR0004:${target}]: go list dependency edges for ./cmd/dive failed" >&2
       exit 1
     fi
     if [[ -z "$dive_graph_edges" ]]; then
       echo "FAIL [Gate2-ADR0004:${target}]: empty dependency edge graph for ./cmd/dive" >&2
+      exit 1
+    fi
+    project_exec_importers="$(awk '/^github\.com\/web-casa\/divemakeup\/.* -> .* os\/exec( |$)/ { print $1 }' <<<"$dive_graph_edges" | sort -u)"
+    if [[ -n "$project_exec_importers" ]]; then
+      echo "FAIL [Gate2-NoExec:${target}]: Dive Makeup packages linked into ./cmd/dive MUST NEVER import os/exec:" >&2
+      echo "$project_exec_importers" >&2
       exit 1
     fi
     ipc_importers="$(awk '/ -> .*github\.com\/web-casa\/divemakeup\/internal\/ipc(\/|[[:space:]]|$)/ { print $1 }' <<<"$dive_graph_edges" | sort -u)"

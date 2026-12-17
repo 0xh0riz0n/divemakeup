@@ -31,11 +31,16 @@ type SessionPolicy struct {
 	model                string
 	endpoint             string
 	customProtocol       CustomProtocol
+	disableThinking      bool
+	reasoningEffort      string
 	workspaceID          string
 	secretKey            SecretKey
 	decisionStrategy     DecisionStrategy
 	decisionBackend      DecisionBackend
+	decisionVerifyMode   VerifyMode
 	decisionModel        string
+	grounding            GroundingConfig
+	speech               SpeechConfig
 	plannerEnabled       bool
 	plannerProtocol      CustomProtocol
 	plannerBaseURL       string
@@ -129,11 +134,16 @@ func BuildSessionPolicy(in SessionPolicyInput) (SessionPolicy, error) {
 		model:                in.Config.Provider.ActiveModel(),
 		endpoint:             endpoint,
 		customProtocol:       in.Config.Provider.EffectiveCustomProtocol(),
+		disableThinking:      in.Config.Provider.DisableThinking,
+		reasoningEffort:      strings.TrimSpace(in.Config.Provider.ReasoningEffort),
 		workspaceID:          strings.TrimSpace(in.Config.Provider.WorkspaceID),
 		secretKey:            in.Config.Provider.ActiveSecretKey(),
 		decisionStrategy:     in.Config.Decision.EffectiveStrategy(),
 		decisionBackend:      in.Config.Decision.EffectiveBackend(),
+		decisionVerifyMode:   in.Config.Decision.EffectiveVerifyMode(),
 		decisionModel:        in.Config.Decision.ActiveModel(),
+		grounding:            in.Config.Grounding,
+		speech:               in.Config.Speech,
 		plannerEnabled:       in.Config.Planner.Enabled,
 		plannerProtocol:      in.Config.Planner.EffectiveProtocol(),
 		plannerBaseURL:       strings.TrimSpace(in.Config.Planner.BaseURL),
@@ -162,6 +172,11 @@ func (p SessionPolicy) Region() QwenRegion             { return p.region }
 func (p SessionPolicy) Model() string                  { return p.model }
 func (p SessionPolicy) Endpoint() string               { return p.endpoint }
 func (p SessionPolicy) CustomProtocol() CustomProtocol { return p.customProtocol }
+func (p SessionPolicy) DisableThinking() bool          { return p.disableThinking }
+func (p SessionPolicy) ReasoningEffort() string        { return p.reasoningEffort }
+func (p SessionPolicy) DecisionVerifyMode() VerifyMode { return p.decisionVerifyMode }
+func (p SessionPolicy) Grounding() GroundingConfig     { return p.grounding }
+func (p SessionPolicy) Speech() SpeechConfig           { return p.speech }
 func (p SessionPolicy) CustomAPIKeyOptional() bool {
 	return p.provider == ProviderCustom && IsLoopbackEndpoint(p.endpoint)
 }
