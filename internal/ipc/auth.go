@@ -61,6 +61,7 @@ const (
 	MsgStepFinalize      = "step.finalize"
 	MsgVFSRead           = "vfs.read"
 	MsgVFSPatch          = "vfs.patch"
+	MsgDataClear         = "data.clear"
 	MsgUserIntent        = "user.intent"
 	MsgSupervisorPing    = "supervisor.ping"
 )
@@ -541,6 +542,9 @@ func roleAllowsMessage(role domain.PrincipalRole, msgType string) bool {
 		return role == domain.RoleRuntime || role == domain.RoleMCP
 	case MsgUserIntent:
 		// Accepted exclusively by dive-launcher's local control server; SafetyBroker rejects MsgUserIntent.
+		return role == domain.RoleUI
+	case MsgDataClear:
+		// User-confirmed scoped data cleanup (ADR-0004 v0.3.2): exclusively RoleUI, never automated proposers.
 		return role == domain.RoleUI
 	case MsgSupervisorPing:
 		return role == domain.RoleSupervisor

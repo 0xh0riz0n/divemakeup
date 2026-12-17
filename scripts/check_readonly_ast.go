@@ -610,6 +610,7 @@ var allowedUIClientIPCMsgConsts = map[string]struct{}{
 	"MsgTaskSteps":     {},
 	"MsgVFSRead":       {},
 	"MsgEmergencyStop": {},
+	"MsgDataClear":     {},
 }
 
 var allowedUIClientIPCMsgWire = map[string]struct{}{
@@ -619,6 +620,7 @@ var allowedUIClientIPCMsgWire = map[string]struct{}{
 	"task.steps":     {},
 	"vfs.read":       {},
 	"emergency.stop": {},
+	"data.clear":     {},
 }
 
 var forbiddenUIClientFSFuncs = map[string]struct{}{
@@ -943,7 +945,7 @@ func runSelfTests() error {
 		{
 			name:        "uiclient_allows_readonly_messages",
 			mode:        "uiclient-readonly",
-			src:         `package p; import "github.com/web-casa/divemakeup/internal/ipc"; func f(c *ipc.Client) { _ = c.Call(nil, ipc.MsgUserIntent, nil, nil); _ = c.Call(nil, ipc.MsgTaskList, nil, nil); _ = c.Call(nil, ipc.MsgTaskSteps, nil, nil); _ = c.Call(nil, ipc.MsgVFSRead, nil, nil); _ = c.Call(nil, ipc.MsgEmergencyStop, nil, nil); _ = c.Call(nil, ipc.MsgBrokerStatus, nil, nil) }`,
+			src:         `package p; import "github.com/web-casa/divemakeup/internal/ipc"; func f(c *ipc.Client) { _ = c.Call(nil, ipc.MsgUserIntent, nil, nil); _ = c.Call(nil, ipc.MsgTaskList, nil, nil); _ = c.Call(nil, ipc.MsgTaskSteps, nil, nil); _ = c.Call(nil, ipc.MsgVFSRead, nil, nil); _ = c.Call(nil, ipc.MsgEmergencyStop, nil, nil); _ = c.Call(nil, ipc.MsgBrokerStatus, nil, nil); _ = c.Call(nil, ipc.MsgDataClear, nil, nil) }`,
 			wantFailure: false,
 		},
 	}

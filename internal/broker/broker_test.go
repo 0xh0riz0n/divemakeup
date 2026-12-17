@@ -1004,9 +1004,22 @@ func TestUnknownIrreversibleDeduplication(t *testing.T) {
 			Summary:      "Send message",
 		},
 	})
-	_ = prompt
+	// v0.3.2: Irreversible + "Send message" triggers the non-bypassable hard floor even under RelaxedApproval.
+	if !res.ApprovalRequired || prompt.ChallengeID == "" || err != nil {
+		t.Fatalf("expected hard-floor approval challenge for irreversible send action, got res=%+v err=%v", res, err)
+	}
+	res, err = b.SubmitApproval(context.Background(), ipc.VerifiedPrincipal{
+		PrincipalID: "approval-ui-1",
+		Role:        domain.RoleApproval,
+	}, ApprovalSubmission{
+		ChallengeID:    prompt.ChallengeID,
+		ChallengeNonce: prompt.ChallengeNonce,
+		Epoch:          prompt.Epoch,
+		Approved:       true,
+		SubmittedAt:    time.Now(),
+	})
 	if res.Outcome != domain.OutcomeUnknown || err == nil {
-		t.Fatalf("expected OutcomeUnknown, got res=%+v err=%v", res, err)
+		t.Fatalf("expected OutcomeUnknown after approval dispatch, got res=%+v err=%v", res, err)
 	}
 
 	// Retrying the same ActionID MUST always be rejected.

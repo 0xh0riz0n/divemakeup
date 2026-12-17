@@ -21,6 +21,7 @@ import (
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/ipc"
 	"github.com/web-casa/divemakeup/internal/ports"
+	"github.com/web-casa/divemakeup/internal/privacy"
 	"github.com/web-casa/divemakeup/internal/telemetry"
 )
 
@@ -75,20 +76,24 @@ type TargetVerifier func(ctx context.Context, proposal domain.ActionProposal) (d
 // ApprovalPrompt is an immutable value delivered exclusively to the isolated cmd/dive-approval process.
 // It is NEVER returned to the proposing Runtime, UI, or MCP caller.
 type ApprovalPrompt struct {
-	ChallengeID    string
-	ChallengeNonce string
-	SessionID      string
-	Epoch          uint64
-	PrincipalID    string
-	ActionID       string
-	ActionDigest   string
-	TargetWindowID string
-	TargetAppID    string
-	TargetTitle    string
-	PolicyRevision uint64
-	EffectiveRisk  domain.ActionRisk
-	Summary        string
-	ExpiresAt      time.Time
+	ChallengeID          string
+	ChallengeNonce       string
+	SessionID            string
+	Epoch                uint64
+	PrincipalID          string
+	ActionID             string
+	ActionDigest         string
+	TargetWindowID       string
+	TargetAppID          string
+	TargetTitle          string
+	PolicyRevision       uint64
+	EffectiveRisk        domain.ActionRisk
+	NeedsHand            bool
+	TypedEcho            string
+	SensitiveRedacted    bool
+	RequireScrollConfirm bool
+	Summary              string
+	ExpiresAt            time.Time
 }
 
 // ApprovalSubmission is returned ONLY by the isolated cmd/dive-approval process over authenticated IPC.
@@ -97,6 +102,7 @@ type ApprovalSubmission struct {
 	ChallengeNonce string
 	Epoch          uint64
 	Approved       bool
+	Origin         ApprovalOrigin // Defaults to OriginPhysicalPointer for RoleApproval; OriginVoice rejected for needsHand.
 	SubmittedAt    time.Time
 }
 
@@ -152,6 +158,7 @@ type pendingChallenge struct {
 	actionDigest   string
 	policyRevision uint64
 	effectiveRisk  domain.ActionRisk
+	needsHand      bool
 	irreversible   bool
 	target         approvalTarget
 	expiresAt      time.Time // monotonic clock preserved
@@ -204,6 +211,9 @@ type SafetyBroker struct {
 	leaseGen                uint64
 	challenges              map[string]*pendingChallenge
 	actions                 map[string]actionRecord
+	approvalPolicy          *ApprovalPolicyController
+	webTaint                *WebTaintTracker
+	retryGuard              *DispatchedNoRetryGuard
 }
 
 // Config configures the sole trusted SafetyBroker instance.
@@ -291,6 +301,12 @@ func NewSafetyBroker(cfg Config) (*SafetyBroker, error) {
 		nowFn:                nowFn,
 		challenges:           make(map[string]*pendingChallenge),
 		actions:              make(map[string]actionRecord),
+		approvalPolicy:       NewApprovalPolicyController(),
+		webTaint:             &WebTaintTracker{},
+		retryGuard:           NewDispatchedNoRetryGuard(),
+	}
+	if cfg.RelaxedApproval {
+		_ = b.approvalPolicy.SetTier(ApprovalTierRelaxedSafe)
 	}
 	b.policyRevision.Store(1)
 	b.monitorHealthy.Store(false) // Fail-closed until takeover monitor reports healthy.
@@ -357,6 +373,34 @@ func (b *SafetyBroker) SetTakeoverMonitorHealthy(healthy bool) {
 	prev := b.monitorHealthy.Swap(healthy)
 	if prev && !healthy {
 		_ = b.HandleTakeover(domain.RevokeHealthUnhealthy, "takeover monitor became unhealthy")
+	}
+}
+
+// SetApprovalTier updates the active approval tier (rejecting forbidden "never" tier fail-closed)
+// and bumps policyRevision so pending challenges cannot bypass the updated policy.
+func (b *SafetyBroker) SetApprovalTier(tier ApprovalTier) error {
+	if b.approvalPolicy == nil {
+		b.approvalPolicy = NewApprovalPolicyController()
+	}
+	if err := b.approvalPolicy.SetTier(tier); err != nil {
+		return err
+	}
+	b.BumpPolicyRevision()
+	return nil
+}
+
+// ResetApprovalPolicyOnModelSwitch restores standard approval tier whenever the model changes.
+func (b *SafetyBroker) ResetApprovalPolicyOnModelSwitch() {
+	if b.approvalPolicy != nil {
+		b.approvalPolicy.ResetOnModelSwitch()
+	}
+	b.BumpPolicyRevision()
+}
+
+// ResetWebTaint clears session web taint on explicit fresh user session reset.
+func (b *SafetyBroker) ResetWebTaint() {
+	if b.webTaint != nil {
+		b.webTaint.Reset()
 	}
 }
 
@@ -746,7 +790,22 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 		return failReserved(ErrHumanManualRequired.Error(), ErrHumanManualRequired)
 	}
 
-	needsApproval := riskEval.EffectiveRisk >= domain.RiskL3HighRisk ||
+	// Phase 3 (v0.3.2): Deterministic 8-language/foreground/web-taint hard-floor enforcement (non-bypassable).
+	if b.webTaint != nil {
+		b.webTaint.ObserveWindow(obs.ActiveWindow)
+	}
+	tier := ApprovalTierStandard
+	if b.approvalPolicy != nil {
+		tier = b.approvalPolicy.Tier()
+	}
+	floorVerdict := ClassifyActionFloor(proposal.Action, obs.ActiveWindow, tier, b.webTaint != nil && b.webTaint.IsTainted())
+	if floorVerdict.EffectiveRisk > riskEval.EffectiveRisk {
+		riskEval.EffectiveRisk = floorVerdict.EffectiveRisk
+		riskEval.Reason = floorVerdict.Reason
+	}
+
+	needsApproval := floorVerdict.HardFloor || floorVerdict.RequireApproval ||
+		riskEval.EffectiveRisk >= domain.RiskL3HighRisk ||
 		(b.conservativeMode.Load() && riskEval.EffectiveRisk >= domain.RiskL2Interactive)
 
 	if needsApproval {
@@ -763,7 +822,7 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 			TargetRevision:  obs.TargetRevision,
 			RegionDigest:    obs.TargetRegionDigest,
 		}
-		prompt, err := b.mintChallenge(proposal, target, policyRev, leaseGen, riskEval.EffectiveRisk, irreversible)
+		prompt, err := b.mintChallenge(proposal, target, policyRev, leaseGen, riskEval.EffectiveRisk, floorVerdict.NeedsHand, irreversible)
 		if err != nil {
 			return failReserved(err.Error(), err)
 		}
@@ -855,6 +914,14 @@ func (b *SafetyBroker) SubmitApproval(ctx context.Context, approver ipc.Verified
 	}
 	if !sub.Approved {
 		return failApproved("rejected by user in approval window", nil)
+	}
+	// Pi P1-1: Enforce needsHand voice-approval ban authoritatively inside SafetyBroker.
+	origin := sub.Origin
+	if origin == "" {
+		origin = OriginPhysicalPointer
+	}
+	if err := ValidateApprovalOrigin(ActionFloorVerdict{NeedsHand: ch.needsHand}, origin); err != nil {
+		return failApproved(err.Error(), err)
 	}
 	if err := b.checkGlobalGates(ch.proposal); err != nil {
 		return failApproved(err.Error(), err)
@@ -1216,6 +1283,9 @@ func (b *SafetyBroker) dispatch(ctx context.Context, proposal domain.ActionPropo
 		}
 	}
 
+	if b.retryGuard != nil {
+		b.retryGuard.MarkDispatched(proposal.ActionID, outcome)
+	}
 	finishAction(outcome)
 
 	res := domain.ActionResult{
@@ -1236,6 +1306,7 @@ func (b *SafetyBroker) mintChallenge(
 	target approvalTarget,
 	policyRev, leaseGen uint64,
 	risk domain.ActionRisk,
+	needsHand bool,
 	irreversible bool,
 ) (ApprovalPrompt, error) {
 	idBytes := make([]byte, 12)
@@ -1280,6 +1351,7 @@ func (b *SafetyBroker) mintChallenge(
 		actionDigest:   digest,
 		policyRevision: policyRev,
 		effectiveRisk:  risk,
+		needsHand:      needsHand,
 		irreversible:   irreversible,
 		target:         target,
 		expiresAt:      expiresAt,
@@ -1311,21 +1383,32 @@ func (b *SafetyBroker) mintChallenge(
 	b.actions[proposal.ActionID] = rec
 	b.challenges[ch.challengeID] = ch
 
+	sensitiveTarget := target.Window.IsSecureInput || target.Window.SensitiveApp || privacy.DefaultPolicy().ClassifyWindow(target.Window).HardFloor
+	typedEcho := ch.proposal.Action.Text
+	if sensitiveTarget {
+		typedEcho = "<redacted>"
+	}
+	reqScroll := len(typedEcho) > 240
+
 	return ApprovalPrompt{
-		ChallengeID:    ch.challengeID,
-		ChallengeNonce: ch.challengeNonce,
-		SessionID:      ch.sessionID,
-		Epoch:          ch.epoch,
-		PrincipalID:    ch.principalID,
-		ActionID:       ch.actionID,
-		ActionDigest:   ch.actionDigest,
-		TargetWindowID: target.Window.WindowID,
-		TargetAppID:    target.Window.AppID,
-		TargetTitle:    target.Window.Title,
-		PolicyRevision: ch.policyRevision,
-		EffectiveRisk:  ch.effectiveRisk,
-		Summary:        canonicalApprovalSummary(ch.proposal.Action, target.Window),
-		ExpiresAt:      expiresAt.UTC(),
+		ChallengeID:          ch.challengeID,
+		ChallengeNonce:       ch.challengeNonce,
+		SessionID:            ch.sessionID,
+		Epoch:                ch.epoch,
+		PrincipalID:          ch.principalID,
+		ActionID:             ch.actionID,
+		ActionDigest:         ch.actionDigest,
+		TargetWindowID:       target.Window.WindowID,
+		TargetAppID:          target.Window.AppID,
+		TargetTitle:          target.Window.Title,
+		PolicyRevision:       ch.policyRevision,
+		EffectiveRisk:        ch.effectiveRisk,
+		NeedsHand:            ch.needsHand,
+		TypedEcho:            typedEcho,
+		SensitiveRedacted:    sensitiveTarget,
+		RequireScrollConfirm: reqScroll,
+		Summary:              canonicalApprovalSummary(ch.proposal.Action, target.Window),
+		ExpiresAt:            expiresAt.UTC(),
 	}, nil
 }
 

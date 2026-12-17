@@ -22,15 +22,28 @@ import (
 // By architecture rule (Pi P0-1 / AGENTS.md §2.3), this binary NEVER imports internal/dsl,
 // internal/ui, internal/broker, internal/launcher, internal/uiclient, or any ActionProposer path.
 type ApprovalPrompt struct {
-	ChallengeID    string
-	ChallengeNonce string
-	Epoch          uint64
-	Source         string
-	TargetApp      string
-	ActionSummary  string
-	RiskLabel      string
-	ArmDelay       time.Duration
-	ExpiresAt      time.Time
+	ChallengeID           string
+	ChallengeNonce        string
+	Epoch                 uint64
+	Source                string
+	TargetApp             string
+	ActionSummary         string
+	TypedEcho             string // Exact text to be injected (ALWAYS redacted to "<redacted>" when SensitiveRedacted is true)
+	SensitiveRedacted     bool   // True when targeting password/secure input so echo is strictly "<redacted>"
+	RequireScrollConfirm  bool   // Long payloads require scrolling to bottom before Approve arms (read-to-bottom)
+	RequirePaintedBarrier bool   // When true, MarkPaintedFrame() must fire before arming timer unlocks Approve
+	RequireExposedWindow  bool   // When true, broker 4-point exposure check must report WindowExposedOK=true
+	RiskLabel             string
+	ArmDelay              time.Duration
+	ExpiresAt             time.Time
+}
+
+// FormatTypedEcho returns the safe same-window text echo ("<redacted>" for sensitive/password fields).
+func FormatTypedEcho(raw string, sensitive bool) string {
+	if sensitive {
+		return "<redacted>"
+	}
+	return raw
 }
 
 func formatApprovalMeta(p ApprovalPrompt) string {
@@ -42,19 +55,24 @@ func formatApprovalMeta(p ApprovalPrompt) string {
 // pre-held mouse buttons across the arming window, blur/hide races, and challenge expiry.
 // Signals allow ONE persistent hidden MyGo window to safely handle sequential challenges (ADR-0004).
 type ApprovalModel struct {
-	Prompt      ApprovalPrompt
-	ShownAt     time.Time
-	NowFn       func() time.Time
-	MetaText    *ui.Signal[string]
-	SummaryText *ui.Signal[string]
-	Decided     *ui.Signal[string]
-	OnDecision  func(approved bool)
+	Prompt           ApprovalPrompt
+	ShownAt          time.Time
+	NowFn            func() time.Time
+	MetaText         *ui.Signal[string]
+	SummaryText      *ui.Signal[string]
+	EchoText         *ui.Signal[string]
+	NeedScrollUnlock *ui.Signal[bool]
+	Decided          *ui.Signal[string]
+	OnDecision       func(approved bool)
 
 	armedPressActive  bool
 	armedReleaseReady bool
 	armedReleaseAt    time.Time
 	armedReleaseGen   uint64
 	challengeGen      uint64
+	scrolledToBottom  bool
+	paintedFrameReady bool
+	windowExposedOK   bool
 }
 
 // NewApprovalModel initializes the approval model in an UNARMED state.
@@ -66,12 +84,18 @@ func NewApprovalModel(prompt ApprovalPrompt, nowFn func() time.Time) *ApprovalMo
 	if prompt.ArmDelay <= 0 {
 		prompt.ArmDelay = 350 * time.Millisecond
 	}
+	prompt.TypedEcho = FormatTypedEcho(prompt.TypedEcho, prompt.SensitiveRedacted)
 	return &ApprovalModel{
-		Prompt:      prompt,
-		NowFn:       nowFn,
-		MetaText:    ui.NewSignal(formatApprovalMeta(prompt)),
-		SummaryText: ui.NewSignal(prompt.ActionSummary),
-		Decided:     ui.NewSignal("pending"),
+		Prompt:            prompt,
+		NowFn:             nowFn,
+		MetaText:          ui.NewSignal(formatApprovalMeta(prompt)),
+		SummaryText:       ui.NewSignal(prompt.ActionSummary),
+		EchoText:          ui.NewSignal(prompt.TypedEcho),
+		NeedScrollUnlock:  ui.NewSignal(prompt.RequireScrollConfirm),
+		Decided:           ui.NewSignal("pending"),
+		scrolledToBottom:  !prompt.RequireScrollConfirm,
+		paintedFrameReady: !prompt.RequirePaintedBarrier,
+		windowExposedOK:   !prompt.RequireExposedWindow,
 	}
 }
 
@@ -81,19 +105,57 @@ func (m *ApprovalModel) LoadPrompt(prompt ApprovalPrompt) {
 	if prompt.ArmDelay <= 0 {
 		prompt.ArmDelay = 350 * time.Millisecond
 	}
+	prompt.TypedEcho = FormatTypedEcho(prompt.TypedEcho, prompt.SensitiveRedacted)
 	m.challengeGen++
 	m.Prompt = prompt
 	m.ShownAt = time.Time{}
+	m.scrolledToBottom = !prompt.RequireScrollConfirm
+	m.paintedFrameReady = !prompt.RequirePaintedBarrier
+	m.windowExposedOK = !prompt.RequireExposedWindow
 	m.ResetGesture()
 	m.MetaText.Set(formatApprovalMeta(prompt))
 	m.SummaryText.Set(prompt.ActionSummary)
+	m.EchoText.Set(prompt.TypedEcho)
+	m.NeedScrollUnlock.Set(prompt.RequireScrollConfirm)
 	m.Decided.Set("pending")
 }
 
-// MarkHiddenOrBlurred clears both pointer gesture AND ShownAt so a hidden or blurred
-// approval window MUST complete a fresh show + arming window before approval is possible (Codex P1-19).
+// MarkScrolledToBottom unlocks read-to-bottom long-payload approval once the user scrolled to the end.
+// MUST be called on the approval window's UI thread (AGENTS §3.4).
+func (m *ApprovalModel) MarkScrolledToBottom() {
+	m.scrolledToBottom = true
+	if m.NeedScrollUnlock != nil {
+		m.NeedScrollUnlock.Set(false)
+	}
+}
+
+// MarkPaintedFrame satisfies the first-frame painted barrier before approval can arm.
+// MUST be called on the approval window's UI thread (AGENTS §3.4).
+func (m *ApprovalModel) MarkPaintedFrame() {
+	m.paintedFrameReady = true
+}
+
+// SetWindowExposed records the 4-point OS WindowFromPoint exposure check verdict.
+// MUST be called on the approval window's UI thread (AGENTS §3.4).
+// Losing exposure clears ShownAt and gesture state so re-exposure requires a fresh show + ArmDelay settle.
+func (m *ApprovalModel) SetWindowExposed(exposed bool) {
+	m.windowExposedOK = exposed
+	if !exposed {
+		m.ShownAt = time.Time{}
+		m.ResetGesture()
+	}
+}
+
+// MarkHiddenOrBlurred clears pointer gesture, ShownAt, AND repaint/exposure/scroll barriers so a hidden
+// or blurred approval window MUST complete a fresh show + arming + barrier cycle before approval (Pi P1-3).
 func (m *ApprovalModel) MarkHiddenOrBlurred() {
 	m.ShownAt = time.Time{}
+	m.paintedFrameReady = !m.Prompt.RequirePaintedBarrier
+	m.windowExposedOK = !m.Prompt.RequireExposedWindow
+	m.scrolledToBottom = !m.Prompt.RequireScrollConfirm
+	if m.NeedScrollUnlock != nil {
+		m.NeedScrollUnlock.Set(m.Prompt.RequireScrollConfirm)
+	}
 	m.ResetGesture()
 }
 
@@ -119,10 +181,13 @@ func (m *ApprovalModel) Expired() bool {
 	return !m.NowFn().Before(m.Prompt.ExpiresAt)
 }
 
-// ApproveArmed returns true only AFTER the window has been shown, the monotonic settle window
-// has elapsed, and the challenge has not expired or been finalized.
+// ApproveArmed returns true only AFTER the window has been shown, painted, verified exposed,
+// scrolled to bottom (if long payload), the monotonic settle window has elapsed, and not expired.
 func (m *ApprovalModel) ApproveArmed() bool {
 	if m.Decided.Get() != "pending" || m.ShownAt.IsZero() || m.Expired() {
+		return false
+	}
+	if !m.scrolledToBottom || !m.paintedFrameReady || !m.windowExposedOK {
 		return false
 	}
 	return m.NowFn().Sub(m.ShownAt) >= m.Prompt.ArmDelay
@@ -258,6 +323,12 @@ func RenderApproval(m *ApprovalModel) {
 		ui.Text("Security Approval Required / 高危操作确认").Style(approvalTitle)
 		ui.Text(m.MetaText).Style(approvalMeta)
 		ui.Text(m.SummaryText).Style(approvalBody)
+		ui.Show(func() bool { return m.EchoText != nil && m.EchoText.Get() != "" }, func() {
+			ui.Text(func() string { return "Payload: " + m.EchoText.Get() }).Style(approvalMeta)
+		})
+		ui.Show(func() bool { return m.NeedScrollUnlock != nil && m.NeedScrollUnlock.Get() }, func() {
+			ui.Button("Confirm Full Payload Read").OnClick(func() { m.MarkScrolledToBottom() })
+		})
 		ui.Spacer()
 		ui.Row().Style(approvalRow).Children(func() {
 			ui.Spacer()
@@ -460,15 +531,18 @@ func runPersistentApprovalUI(client *ipc.Client, logger *slog.Logger) {
 						activeChallenge = &chCopy
 						activeMu.Unlock()
 						model.LoadPrompt(ApprovalPrompt{
-							ChallengeID:    chCopy.ChallengeID,
-							ChallengeNonce: chCopy.ChallengeNonce,
-							Epoch:          chCopy.Epoch,
-							Source:         chCopy.PrincipalID,
-							TargetApp:      chCopy.TargetAppID,
-							ActionSummary:  chCopy.Summary,
-							RiskLabel:      chCopy.EffectiveRisk.String(),
-							ArmDelay:       350 * time.Millisecond,
-							ExpiresAt:      expiresAt,
+							ChallengeID:          chCopy.ChallengeID,
+							ChallengeNonce:       chCopy.ChallengeNonce,
+							Epoch:                chCopy.Epoch,
+							Source:               chCopy.PrincipalID,
+							TargetApp:            chCopy.TargetAppID,
+							ActionSummary:        chCopy.Summary,
+							TypedEcho:            FormatTypedEcho(chCopy.TypedEcho, chCopy.SensitiveRedacted),
+							SensitiveRedacted:    chCopy.SensitiveRedacted,
+							RequireScrollConfirm: chCopy.RequireScrollConfirm,
+							RiskLabel:            chCopy.EffectiveRisk.String(),
+							ArmDelay:             350 * time.Millisecond,
+							ExpiresAt:            expiresAt,
 						})
 						// Force a real hidden -> shown transition so OnShow starts the arming timer
 						// strictly after the new prompt has been committed to the window (Codex P1-19).

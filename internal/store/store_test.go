@@ -64,7 +64,7 @@ func TestSQLiteWALRecoveryFencingStepsAndVFSACL(t *testing.T) {
 
 	// VFS path traversal and strict principal ACLs (Codex P0-1).
 	mcpAccess := VFSAccess{PrincipalID: "mcp-claude", Role: domain.RoleMCP}
-	adminAccess := VFSAccess{PrincipalID: "broker-admin", Role: domain.RoleUI, AllowPermanentMemoryWrite: true}
+	adminAccess := VFSAccess{PrincipalID: "broker-admin", Role: domain.RoleUI, AllowPermanentMemoryWrite: true, Origin: OriginUser}
 
 	for _, bad := range []string{"../etc/passwd", "/tmp/x", "task1/../../memory.md", "arbitrary.txt"} {
 		if _, err := s1.ReadVFS(ctx, adminAccess, bad); !errors.Is(err, ErrInvalidVFSPath) {

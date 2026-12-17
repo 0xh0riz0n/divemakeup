@@ -401,6 +401,35 @@ func (bc *BrokerReadClient) Done() <-chan struct{} {
 	return c.Done()
 }
 
+// ClearDataScope requests SafetyBroker to clear one strictly allowlisted user data scope
+// (shared_memory, permanent_memory, task_notes, session_history, logs) ONLY when userConfirmed is true (ADR-0004 v0.3.2).
+func (bc *BrokerReadClient) ClearDataScope(ctx context.Context, scope string, userConfirmed bool) (int64, error) {
+	if !userConfirmed {
+		return 0, errors.New("uiclient: explicit user confirmation required to clear data")
+	}
+	scope = strings.TrimSpace(scope)
+	switch scope {
+	case "shared_memory", "permanent_memory", "task_notes", "session_history", "logs":
+	default:
+		return 0, fmt.Errorf("uiclient: invalid data clear scope %q", scope)
+	}
+	bc.mu.Lock()
+	c := bc.client
+	closed := bc.closed
+	bc.mu.Unlock()
+	if closed || c == nil {
+		return 0, errors.New("uiclient: broker read client closed")
+	}
+	var resp ipc.DataClearResponse
+	if err := c.Call(ctx, ipc.MsgDataClear, ipc.DataClearRequest{
+		Scope:         scope,
+		UserConfirmed: true,
+	}, &resp); err != nil {
+		return 0, err
+	}
+	return resp.DeletedCount, nil
+}
+
 // Close stops heartbeats and closes the broker read IPC connection cleanly.
 func (bc *BrokerReadClient) Close() error {
 	bc.mu.Lock()

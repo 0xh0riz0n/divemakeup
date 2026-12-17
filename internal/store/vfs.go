@@ -19,11 +19,12 @@ const (
 )
 
 var (
-	ErrInvalidVFSPath  = errors.New("store: disallowed or invalid VFS path")
-	ErrVFSFileTooLarge = errors.New("store: VFS content exceeds 256 KiB ceiling")
-	ErrVFSNotFound     = errors.New("store: VFS file not found")
-	ErrVFSRevConflict  = errors.New("store: VFS revision conflict (CAS mismatch)")
-	ErrVFSPatchNoMatch = errors.New("store: VFS patch old_text not found or ambiguous")
+	ErrInvalidVFSPath        = errors.New("store: disallowed or invalid VFS path")
+	ErrVFSFileTooLarge       = errors.New("store: VFS content exceeds 256 KiB ceiling")
+	ErrVFSNotFound           = errors.New("store: VFS file not found")
+	ErrVFSRevConflict        = errors.New("store: VFS revision conflict (CAS mismatch)")
+	ErrVFSPatchNoMatch       = errors.New("store: VFS patch old_text not found or ambiguous")
+	ErrMemoryOriginUntrusted = errors.New("store: untrusted memory origin cannot mutate permanent or shared memory")
 
 	taskNotesPathRe = regexp.MustCompile(`^task([A-Za-z0-9_-]{1,48})/notes\.md$`)
 )
@@ -39,11 +40,32 @@ const (
 	ScopeLogs            ClearScope = "logs"
 )
 
+// MemoryOrigin records the provenance of a memory mutation to defeat prompt-injection persistence.
+// ONLY OriginUser may write to long-term permanent/shared memory (memory.md, preferences.md, shared/memory.md).
+type MemoryOrigin string
+
+const (
+	OriginUser   MemoryOrigin = "user"
+	OriginScreen MemoryOrigin = "screen"
+	OriginModel  MemoryOrigin = "model"
+	OriginWeb    MemoryOrigin = "web"
+	OriginMCP    MemoryOrigin = "mcp"
+)
+
+// ValidateMemoryWriteOrigin enforces that permanent/shared memory writes come exclusively from OriginUser.
+func ValidateMemoryWriteOrigin(origin MemoryOrigin) error {
+	if origin != OriginUser {
+		return fmt.Errorf("%w: %w (origin=%q)", ErrAccessDenied, ErrMemoryOriginUntrusted, origin)
+	}
+	return nil
+}
+
 // VFSAccess describes the authenticated caller's authorization scope derived strictly from VerifiedPrincipal (Codex P0-1).
 type VFSAccess struct {
 	PrincipalID               string
 	Role                      domain.PrincipalRole
-	AllowPermanentMemoryWrite bool // Default false: untrusted proposers (MCP/Runtime) CANNOT mutate memory.md/preferences.md/shared/memory.md!
+	AllowPermanentMemoryWrite bool         // Default false: untrusted proposers (MCP/Runtime) CANNOT mutate memory.md/preferences.md/shared/memory.md!
+	Origin                    MemoryOrigin // Anti-poisoning provenance: any non-empty non-OriginUser is rejected on permanent/shared writes.
 }
 
 // VFSFile is one virtual markdown document persisted transactionally inside SQLite WAL.
@@ -87,9 +109,15 @@ func checkVFSAccess(ctx context.Context, q queryRower, access VFSAccess, canon s
 	if access.PrincipalID == "" {
 		return "", ErrAccessDenied
 	}
-	// Permanent & shared memory writes are denied by default for untrusted automated proposers (Codex P0-1).
-	if write && (scope == ScopePermanentMemory || scope == ScopeSharedMemory) && !access.AllowPermanentMemoryWrite {
-		return "", fmt.Errorf("%w: writing %s requires explicit user authorization", ErrAccessDenied, scope)
+	// Permanent & shared memory writes are denied by default for untrusted automated proposers (Codex P0-1)
+	// and STRICTLY require Origin == OriginUser (fail-closed even on empty Origin; Pi P1-5).
+	if write && (scope == ScopePermanentMemory || scope == ScopeSharedMemory) {
+		if !access.AllowPermanentMemoryWrite {
+			return "", fmt.Errorf("%w: writing %s requires explicit user authorization", ErrAccessDenied, scope)
+		}
+		if err := ValidateMemoryWriteOrigin(access.Origin); err != nil {
+			return "", err
+		}
 	}
 	ownerForWrite := access.PrincipalID
 	// Task-scoped notes require matching task ownership AND matching immutable file ownership (Codex P1-8).

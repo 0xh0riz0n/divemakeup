@@ -172,7 +172,7 @@ func TestMCPServerEndToEndBrokerACLsAndApprovalIsolation(t *testing.T) {
 	if _, err := st.CreateTask(ctx, "task_other", "Other User Task", "secret", "runtime-other"); err != nil {
 		t.Fatalf("seed other task: %v", err)
 	}
-	uiAccess := store.VFSAccess{PrincipalID: "ui-user", Role: domain.RoleUI, AllowPermanentMemoryWrite: true}
+	uiAccess := store.VFSAccess{PrincipalID: "ui-user", Role: domain.RoleUI, AllowPermanentMemoryWrite: true, Origin: store.OriginUser}
 	if _, err := st.WriteVFS(ctx, uiAccess, "task_other/notes.md", "private notes\n"); err != nil {
 		t.Fatalf("seed other notes: %v", err)
 	}

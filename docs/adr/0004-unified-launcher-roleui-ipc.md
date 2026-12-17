@@ -12,11 +12,11 @@
 
 ### 1. Narrow Read-Only Client (`internal/uiclient`) — `cmd/dive` Remains Zero-Write
 - `./cmd/dive` and `./internal/ui` MUST STILL NEVER directly import `internal/ipc`, `internal/broker`, `internal/executor`, `internal/input`, `internal/platform/takeover`, `internal/store`, `internal/mcpserver`, `internal/launcher`, or `modernc.org/sqlite`.
-- `./internal/uiclient` is added to the ADR-0002/0004 read-only allowlist (and is itself in `ZERO_MYGO_PKGS` Gate 1). It wraps `internal/ipc` internally to expose **exclusively** typed read-only, emergency-stop, and launcher mode-intent methods:
-  - Broker read-only surface (`RoleUI`): `BrokerStatus`, `ListTasks`, `ListTaskSteps` (paginated & schema-validated), `ReadVFS`, `EmergencyStop`.
+- `./internal/uiclient` is added to the ADR-0002/0004 read-only allowlist (and is itself in `ZERO_MYGO_PKGS` Gate 1). It wraps `internal/ipc` internally to expose **exclusively** typed read-only, emergency-stop, user-confirmed scoped data cleanup, and launcher mode-intent methods:
+  - Broker surface (`RoleUI`): `BrokerStatus`, `ListTasks`, `ListTaskSteps` (paginated & schema-validated), `ReadVFS`, `EmergencyStop`, `ClearDataScope` (`MsgDataClear`, requires explicit `UserConfirmed: true` and strict `ClearScope` enum allowlist; never allows arbitrary SQL or file writes).
   - Launcher control surface (`RoleUI`): `RequestEnableExecution(consentAck)`, `RequestDisableExecution()`, `LauncherStatus()`.
 - **Authoritative Server-Side Enforcement**:
-  - `RoleUI` in `internal/ipc/auth.go` and `internal/broker/ipc_daemon.go` is strictly read-only + emergency-stop (`MsgBrokerStatus`, `MsgTaskList`, `MsgTaskSteps`, `MsgVFSRead`, `MsgEmergencyStop`). All task-mutation and VFS-mutation privileges are removed from `RoleUI` (Codex P0-3).
+  - `RoleUI` in `internal/ipc/auth.go` and `internal/broker/ipc_daemon.go` is strictly read-only + emergency-stop + user-confirmed scoped cleanup (`MsgBrokerStatus`, `MsgTaskList`, `MsgTaskSteps`, `MsgVFSRead`, `MsgEmergencyStop`, `MsgDataClear`). All task-mutation, desktop-execution, and VFS-patch privileges remain forbidden for `RoleUI` (Codex P0-3).
   - `MsgUserIntent` is accepted ONLY by `cmd/dive-launcher`'s local control server, never by `SafetyBroker`.
 - **Positive AST Verification**: `scripts/check_readonly_ast.go` enforces that `internal/uiclient` only invokes allowlisted read-only/emergency/intent message constants and NEVER references write-lease, action-proposal, approval, provisioning, step-write, or VFS-patch constants.
 

@@ -11,11 +11,12 @@ import (
 type SensitiveCategory string
 
 const (
-	CategoryNone              SensitiveCategory = ""
-	CategoryPasswordManager   SensitiveCategory = "password_manager"
-	CategorySystemAuthAndLock SensitiveCategory = "system_auth_lock"
-	CategoryTerminal          SensitiveCategory = "terminal"
-	CategoryCustomKeyword     SensitiveCategory = "custom_keyword"
+	CategoryNone               SensitiveCategory = ""
+	CategoryPasswordManager    SensitiveCategory = "password_manager"
+	CategorySystemAuthAndLock  SensitiveCategory = "system_auth_lock"
+	CategoryTerminal           SensitiveCategory = "terminal"
+	CategoryBrowserAuthPayment SensitiveCategory = "browser_auth_payment"
+	CategoryCustomKeyword      SensitiveCategory = "custom_keyword"
 )
 
 // SensitiveClassification is a redacted, structured classification result safe for telemetry and UI banners.
@@ -93,6 +94,14 @@ var terminalAppKeywords = []string{
 	"cmd.exe",
 }
 
+// Browser login, banking, 2FA/OTP, and checkout/payment window title signals.
+var browserAuthPaymentKeywords = []string{
+	"sign in", "log in", "login", "two-factor", "2fa", "verification code", "one-time password", "otp",
+	"checkout", "billing", "credit card", "payment method", "online banking", "paypal", "stripe checkout",
+	"oauth", "authorize application", "security verification",
+	"登录", "登陆", "收银台", "支付确认", "验证码", "银行卡", "信用卡", "安全验证",
+}
+
 // Exact macOS CGWindowOwnerName / executable basenames for terminal apps (avoids false positives
 // on browser tabs mentioning "warp" or "kitty" in titles while accurately catching darwin AppIDs).
 var terminalExactApps = map[string]struct{}{
@@ -162,6 +171,15 @@ func (p Policy) ClassifyWindow(win domain.WindowIdentity) SensitiveClassificatio
 				HardFloor:  false,
 				ReasonCode: "terminal_protected",
 			}
+		}
+	}
+
+	if containsAnyKeyword(haystack, browserAuthPaymentKeywords) {
+		return SensitiveClassification{
+			Matched:    true,
+			Category:   CategoryBrowserAuthPayment,
+			HardFloor:  true,
+			ReasonCode: "browser_auth_or_payment_matched",
 		}
 	}
 

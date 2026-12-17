@@ -118,20 +118,24 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 			d.onApprovalStart(ttl)
 		}
 		payload := ipc.ApprovalChallengePayload{
-			ChallengeID:    prompt.ChallengeID,
-			ChallengeNonce: prompt.ChallengeNonce,
-			SessionID:      prompt.SessionID,
-			Epoch:          prompt.Epoch,
-			PrincipalID:    prompt.PrincipalID,
-			ActionID:       prompt.ActionID,
-			ActionDigest:   prompt.ActionDigest,
-			TargetWindowID: prompt.TargetWindowID,
-			TargetAppID:    prompt.TargetAppID,
-			TargetTitle:    prompt.TargetTitle,
-			PolicyRevision: prompt.PolicyRevision,
-			EffectiveRisk:  prompt.EffectiveRisk,
-			Summary:        prompt.Summary,
-			ExpiresAtUnix:  prompt.ExpiresAt.UTC().UnixMilli(),
+			ChallengeID:          prompt.ChallengeID,
+			ChallengeNonce:       prompt.ChallengeNonce,
+			SessionID:            prompt.SessionID,
+			Epoch:                prompt.Epoch,
+			PrincipalID:          prompt.PrincipalID,
+			ActionID:             prompt.ActionID,
+			ActionDigest:         prompt.ActionDigest,
+			TargetWindowID:       prompt.TargetWindowID,
+			TargetAppID:          prompt.TargetAppID,
+			TargetTitle:          prompt.TargetTitle,
+			PolicyRevision:       prompt.PolicyRevision,
+			EffectiveRisk:        prompt.EffectiveRisk,
+			NeedsHand:            prompt.NeedsHand,
+			TypedEcho:            prompt.TypedEcho,
+			SensitiveRedacted:    prompt.SensitiveRedacted,
+			RequireScrollConfirm: prompt.RequireScrollConfirm,
+			Summary:              prompt.Summary,
+			ExpiresAtUnix:        prompt.ExpiresAt.UTC().UnixMilli(),
 		}
 		if err := d.server.PushApprovalChallenge(payload); err != nil {
 			// Fail closed immediately if approval push could not be delivered.
@@ -644,6 +648,35 @@ func (d *Daemon) handleIPC(ctx context.Context, vp ipc.VerifiedPrincipal, msgTyp
 			Scope:    string(f.Scope),
 			Content:  f.Content,
 			Revision: f.Revision,
+		}, nil
+
+	case ipc.MsgDataClear:
+		if vp.Role != domain.RoleUI {
+			return nil, ipc.ErrForbiddenRole
+		}
+		if d.store == nil {
+			return nil, errors.New("broker: durable task store not configured")
+		}
+		var req ipc.DataClearRequest
+		if err := decodeStrictPayload(payload, &req); err != nil {
+			return nil, fmt.Errorf("broker: decode data clear request: %w", err)
+		}
+		if !req.UserConfirmed {
+			return nil, errors.New("broker: data clear requires explicit user confirmation")
+		}
+		scope := store.ClearScope(strings.TrimSpace(req.Scope))
+		switch scope {
+		case store.ScopeSharedMemory, store.ScopePermanentMemory, store.ScopeTaskNotes, store.ScopeSessionHistory, store.ScopeLogs:
+		default:
+			return nil, errors.New("broker: invalid data clear scope")
+		}
+		deleted, err := d.store.ClearScope(ctx, scope)
+		if err != nil {
+			return nil, sanitizeStoreError(err)
+		}
+		return ipc.DataClearResponse{
+			Scope:        string(scope),
+			DeletedCount: deleted,
 		}, nil
 
 	case ipc.MsgProvisionPeer:
