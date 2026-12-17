@@ -36,6 +36,8 @@ fi
 RUN_ID="${RUN_ID:-run-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/test-report/$RUN_ID}"
 mkdir -p "$OUT_DIR/cases" "$OUT_DIR/screenshots"
+# Resolve OUT_DIR to an absolute path because `go test` runs each package with CWD set to that package's directory.
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
 echo "=== [1/5] Test Dependency Isolation Gate (go list -test -deps across 4 release targets) ==="
 for tgt in "darwin/arm64" "darwin/amd64" "windows/amd64" "windows/arm64"; do
