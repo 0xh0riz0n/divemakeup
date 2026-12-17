@@ -447,7 +447,9 @@ def main() -> int:
     # Anti-omission gate: verify EVERY expected case for the selected profile actually produced a PASS record!
     expected_ids: list[str] = []
     manifest_path = Path(args.expected_manifest)
-    if args.profile and args.profile.lower() != "none" and manifest_path.is_file():
+    if args.profile and args.profile.lower() != "none":
+        if not manifest_path.is_file():
+            raise SystemExit(f"Expected manifest file not found: {manifest_path}")
         mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
         profs = mdata.get("profiles", {})
         if args.profile == "offline":
