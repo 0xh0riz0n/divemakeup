@@ -69,12 +69,12 @@ func TestV030ProfilesGroundingSpeechValidationAndPrefixGuard(t *testing.T) {
 		}
 	}
 
-	// Pi P1-8: ax_only MUST be rejected before Phase 2 native AX support lands.
+	// Phase 2 (v0.3.1 / ADR-0005): ax_only is now valid when native AX/UIA grounding is enabled.
 	axCfg := DefaultConfig()
 	axCfg.Grounding.Enabled = true
 	axCfg.Grounding.Mode = GroundingModeAXOnly
-	if err := axCfg.Validate(); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("expected ErrInvalidConfig for ax_only before Phase 2, got %v", err)
+	if err := axCfg.Validate(); err != nil {
+		t.Fatalf("expected ax_only to validate cleanly in v0.3.1+, got %v", err)
 	}
 
 	// local_whisper MUST reject remote URLs.

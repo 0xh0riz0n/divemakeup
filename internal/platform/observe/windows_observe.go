@@ -647,7 +647,7 @@ func findTopNonExcludedWindow(excludePIDs []int) uintptr {
 	var found uintptr
 	runEnumWindows(func(hwnd uintptr) bool {
 		vis, _, _ := procIsWindowVisible.Call(hwnd)
-		if vis == 0 {
+		if vis == 0 || IsWindowCloaked(hwnd) {
 			return true
 		}
 		pid := windowPID(hwnd)
@@ -784,7 +784,7 @@ func collectVisibleWindowsWindows(
 ) (unprotectedOwnRects []domain.Rect, sensitiveRects []domain.Rect) {
 	runEnumWindows(func(hwnd uintptr) bool {
 		vis, _, _ := procIsWindowVisible.Call(hwnd)
-		if vis == 0 {
+		if vis == 0 || IsWindowCloaked(hwnd) {
 			return true
 		}
 		var rc winRect
@@ -803,9 +803,7 @@ func collectVisibleWindowsWindows(
 
 		pid := windowPID(hwnd)
 		if slices.Contains(excludePIDs, pid) || slices.Contains(excludeWindowIDs, uint64(hwnd)) {
-			var aff uint32
-			ok, _, _ := procGetWindowDisplayAffinity.Call(hwnd, uintptr(unsafe.Pointer(&aff)))
-			if ok == 0 || aff != wdaExcludeFromCapture {
+			if !VerifyWindowExcludeFromCapture(hwnd) {
 				unprotectedOwnRects = append(unprotectedOwnRects, bounds)
 			}
 			return true

@@ -123,9 +123,9 @@ const (
 	GroundingModeAXOnly    GroundingMode = "ax_only"
 )
 
-// AXGroundingSupported gates ax_only validation until native AX/UIA observation lands (Phase 2 / v0.3.1, Pi P1-8).
-// Keeping this false in Phase 1 prevents silent fallback to sending screenshots when a user picks ax_only.
-const AXGroundingSupported = false
+// AXGroundingSupported enables ax_only grounding validation now that Phase 2 (v0.3.1) native
+// read-only AX/UIA observation is present (ADR-0005).
+const AXGroundingSupported = true
 
 // SpeechSTTProvider identifies the standalone speech-to-text backend for non-Realtime providers.
 type SpeechSTTProvider string

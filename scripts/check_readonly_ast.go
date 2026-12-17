@@ -46,11 +46,12 @@ var forbiddenSymbols = map[string]struct{}{
 // Strict positive allowlist for dynamic native libraries/procs/symbols/selectors in read-only observe packages.
 var allowedNativeSymbols = map[string]struct{}{
 	// macOS Frameworks
-	"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics":         {},
-	"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation":     {},
-	"/System/Library/Frameworks/Foundation.framework/Foundation":             {},
-	"/System/Library/Frameworks/Carbon.framework/Carbon":                     {},
-	"/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit": {},
+	"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics":               {},
+	"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation":           {},
+	"/System/Library/Frameworks/Foundation.framework/Foundation":                   {},
+	"/System/Library/Frameworks/Carbon.framework/Carbon":                           {},
+	"/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit":       {},
+	"/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices": {},
 	// macOS read-only C symbols
 	"CGGetActiveDisplayList":                 {},
 	"CGMainDisplayID":                        {},
@@ -80,6 +81,12 @@ var allowedNativeSymbols = map[string]struct{}{
 	"CFStringGetCString":                     {},
 	"CFNumberGetValue":                       {},
 	"IsSecureEventInputEnabled":              {},
+	"AXIsProcessTrusted":                     {},
+	"AXUIElementCreateApplication":           {},
+	"AXUIElementCopyAttributeValue":          {},
+	"AXUIElementCopyElementAtPosition":       {},
+	"AXUIElementSetMessagingTimeout":         {},
+	"AXValueGetValue":                        {},
 	"kCGWindowNumber":                        {},
 	"kCGWindowOwnerPID":                      {},
 	"kCGWindowLayer":                         {},
@@ -117,7 +124,17 @@ var allowedNativeSymbols = map[string]struct{}{
 	"kernel32.dll": {},
 	"dxgi.dll":     {},
 	"d3d11.dll":    {},
-	// Windows read-only Win32 / DXGI / D3D11 procs
+	"dwmapi.dll":   {},
+	// Windows read-only Win32 / DXGI / D3D11 / DWM procs
+	"DwmGetWindowAttribute":         {},
+	"GetDisplayConfigBufferSizes":   {},
+	"QueryDisplayConfig":            {},
+	"DisplayConfigGetDeviceInfo":    {},
+	"GetCursorPos":                  {},
+	"EnumChildWindows":              {},
+	"GetClassNameW":                 {},
+	"GetWindowLongW":                {},
+	"IsWindowEnabled":               {},
 	"CreateDXGIFactory1":            {},
 	"D3D11CreateDevice":             {},
 	"EnumDisplayMonitors":           {},
@@ -771,6 +788,18 @@ func runSelfTests() error {
 			name:        "unallowlisted_symbol_fail_closed",
 			mode:        "readonly-ffi",
 			src:         `package p; func f() { _ = mod.NewProc("UnknownProcW") }`,
+			wantFailure: true,
+		},
+		{
+			name:        "ax_write_perform_action_rejected",
+			mode:        "readonly-ffi",
+			src:         `package p; func f() { _ = registerLibFuncSafe(nil, 0, "AXUIElementPerformAction") }`,
+			wantFailure: true,
+		},
+		{
+			name:        "ax_write_set_attribute_rejected",
+			mode:        "readonly-ffi",
+			src:         `package p; func f() { _ = registerLibFuncSafe(nil, 0, "AXUIElementSetAttributeValue") }`,
 			wantFailure: true,
 		},
 		{

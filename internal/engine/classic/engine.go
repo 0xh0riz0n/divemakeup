@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/web-casa/divemakeup/internal/decision"
+	"github.com/web-casa/divemakeup/internal/decision/grounding"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/ports"
+	"github.com/web-casa/divemakeup/internal/telemetry"
 )
 
 const defaultMaxSteps = 12
@@ -68,6 +70,10 @@ type Config struct {
 	ExclusionHealthy     func() bool
 	Epochs               *domain.EpochController
 	EpochCheck           func(expectedEpoch uint64) bool // Optional remote broker epoch check (Codex P1-7).
+	Clocks               *telemetry.SixClockTracker
+	GroundingMode        string
+	VLMGrounder          grounding.VLMResolver
+	AXElementsFn         func(ctx context.Context, pid int) []grounding.Element
 }
 
 // RunResult summarizes a completed or safely paused Classic Engine run.
@@ -199,7 +205,11 @@ func (e *Engine) Run(ctx context.Context, taskID, prompt string, startEpoch uint
 		}
 
 		// 1. Privacy & ExclusionHealth gated observation.
+		tObs := time.Now()
 		before, err := e.captureSafeObservation(ctx, startEpoch)
+		if e.cfg.Clocks != nil {
+			e.cfg.Clocks.Record(telemetry.ClockObs, time.Since(tObs))
+		}
 		if err != nil {
 			res.Status = RunPausedPrivacy
 			res.Detail = err.Error()
@@ -210,6 +220,7 @@ func (e *Engine) Run(ctx context.Context, taskID, prompt string, startEpoch uint
 		}
 
 		// 2. Discrete model planning call (never sees secrets or sensitive/polluted frames).
+		tInf := time.Now()
 		plan, err := e.cfg.Planner.Plan(ctx, PlanRequest{
 			TaskID:      taskID,
 			Prompt:      prompt,
@@ -217,6 +228,9 @@ func (e *Engine) Run(ctx context.Context, taskID, prompt string, startEpoch uint
 			History:     res.Transcript,
 			Observation: before,
 		})
+		if e.cfg.Clocks != nil {
+			e.cfg.Clocks.Record(telemetry.ClockInf, time.Since(tInf))
+		}
 		if err != nil {
 			res.Status = RunFailed
 			res.Detail = err.Error()
@@ -246,6 +260,27 @@ func (e *Engine) Run(ctx context.Context, taskID, prompt string, startEpoch uint
 		}
 		if act.Summary == "" {
 			act.Summary = plan.Summary
+		}
+		// 3a. Hybrid AX / L2 VLM grounding refinement when configured (fail-closed in ax_only mode).
+		if e.cfg.GroundingMode != "" && (act.Kind == domain.ActionClick || act.Kind == domain.ActionDoubleClick || act.Kind == domain.ActionRightClick || act.Kind == domain.ActionMove) {
+			var els []grounding.Element
+			if e.cfg.AXElementsFn != nil {
+				els = e.cfg.AXElementsFn(ctx, before.ActiveWindow.PID)
+			}
+			pt := act.TargetPoint
+			gRes, gErr := grounding.ResolveTarget(ctx, e.cfg.VLMGrounder, grounding.ResolveRequest{
+				Mode:      e.cfg.GroundingMode,
+				Target:    act.Summary,
+				RawPoint:  &pt,
+				Elements:  els,
+				FrameJPEG: before.EncodedJPEG,
+			})
+			if gErr != nil {
+				res.Status = RunPausedRejected
+				res.Detail = gErr.Error()
+				return res, gErr
+			}
+			act.TargetPoint = gRes.Point
 		}
 		riskEval := decision.EvaluateRiskFailClosed(
 			ctx,
@@ -296,7 +331,11 @@ func (e *Engine) Run(ctx context.Context, taskID, prompt string, startEpoch uint
 			Action:          act,
 		}
 		propRes, propErr := e.cfg.Proposer.Propose(ctx, prop)
-		latencyMS := float64(time.Since(t0).Microseconds()) / 1000.0
+		dispDur := time.Since(t0)
+		if e.cfg.Clocks != nil {
+			e.cfg.Clocks.Record(telemetry.ClockDisp, dispDur)
+		}
+		latencyMS := float64(dispDur.Microseconds()) / 1000.0
 		res.StepsRun = iter + 1
 
 		finalize := func(outcome domain.Outcome, verified bool) error {
