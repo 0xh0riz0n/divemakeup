@@ -9,7 +9,7 @@
 </p>
 
 <p>
-  <strong>开源跨平台 Skydive 替代方案（Skydive Alternative）</strong>——100% 纯 Go + MyGo 原生 GPU 实时屏幕教学伙伴与可控 AI 桌面协作引擎，原生支持 macOS 14+、Windows 10/11 与 Linux。
+  <strong>开源跨平台 Skydive 替代方案（Skydive Alternative）</strong>——100% 纯 Go + MyGo 原生 GPU 实时屏幕教学伙伴与可控 AI 桌面协作引擎，原生支持 macOS 14+、Windows 10/11 与 Linux（Wayland &amp; X11）。
 </p>
 
 <p>
@@ -23,8 +23,9 @@
 
 <p>
   <a href="#为什么选择-dive-makeup-作为-skydive-开源替代">Skydive 替代对比</a> ·
+  <a href="#产品真实截图">产品截图</a> ·
+  <a href="#v040-核心亮点">v0.4.0 亮点</a> ·
   <a href="#下载与平台支持">下载安装</a> ·
-  <a href="#四步人机协同闭环">工作原理</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#多进程纵深隔离架构">架构与安全</a> ·
   <a href="#质量保障模糊测试与真机-e2e">质量与验证</a> ·
@@ -37,28 +38,78 @@
 
 ## 为什么选择 Dive Makeup 作为 Skydive 开源替代？
 
-如果您喜欢 **OpenAI Skydive** 的实时屏幕画圈指引与语音桌面协作体验，但希望在 **Windows 10/11**、**macOS 14+** 上开箱使用，或者需要 **完全开源可审计**、**自带 API Key（BYOK）自由选模型**，**Dive Makeup** 正是为此洁净室从零打造的 **Skydive 开源替代方案**：
+如果您喜欢 **OpenAI Skydive** 的实时屏幕画圈指引与语音桌面协作体验，但希望在 **Windows 10/11**、**macOS 14+** 与 **Linux** 上开箱使用，或者需要 **完全开源可审计**、**自带 API Key（BYOK）自由选模型** 与 **$0 本地教学引导**，**Dive Makeup** 正是为此洁净室从零打造的 **Skydive 开源替代方案**：
 
-| 对比维度 | OpenAI Skydive（闭源商业版） | Dive Makeup（开源跨平台替代方案） |
+| 对比维度 | OpenAI Skydive（闭源商业版） | Dive Makeup v0.4.0（开源跨平台替代方案） |
 | :--- | :--- | :--- |
-| **系统支持** | 首发仅限 macOS 26+ | **macOS 14+ (`arm64`/`amd64`)**、**Windows 10/11 (`amd64`/`arm64`)**、**Linux Preview** |
-| **开源与架构** | ChatGPT 内嵌闭源客户端 | **100% 洁净室 Apache-2.0** 纯 Go + MyGo 原生 GPU（约 30 MB 内存） |
-| **模型与费用** | 绑定 ChatGPT Pro / Business Premium | **三层 BYOK 模型自由组合** — 实时对话（通义千问、Gemini Live、OpenAI Realtime、自定义）、决策模型（本地规则/Gemini Decision 2/Cloudflare Clef/Flash）、通用大模型（DeepSeek/OpenAI/Claude/Ollama） |
-| **默认权限边界** | 默认高权限桌面控制 | **M1 默认只读教学**（编译期零写入依赖，显式二次确认后按需开启 M1.5 受控执行） |
-| **开放 Agent 生态** | 封闭运行时 | 内置官方 **Go MCP SDK (`stdio`)**，直连 Claude Desktop / Cursor / Codex，自带 SQLite WAL 与沙盒 VFS |
+| **系统支持** | 首发仅限 macOS 26+ | **macOS 14+ (`arm64`/`amd64`)**、**Windows 10/11 (`amd64`/`arm64`)**、**Linux Wayland &amp; X11 (`amd64`/`arm64`)** |
+| **开源与架构** | ChatGPT 内嵌闭源客户端 | **100% 洁净室 Apache-2.0** 纯 Go + MyGo 原生 GPU（约 30 MB 内存，零 Electron / WebView） |
+| **模型与费用** | 绑定 ChatGPT Pro / Business Premium | **四层 BYOK 模型中心 + 4 套一键场景画像** — 实时多模态（通义千问 / Gemini Live / OpenAI Realtime / 自定义）、L1 决策（本地规则 / Gemini Decision 2 / Cloudflare Clef / OpenAI `gpt-6-luna` / TypeSafe Jev / Flash）、L2 定位（AX/UIA + SoM + VLM）、L3 通用规划 + 独立 STT/TTS 与 CLI 订阅桥接 |
+| **默认权限边界** | 默认高权限桌面控制 | **M1 默认只读教学**（编译期零写入依赖，显式二次确认后按需开启 M1.5，完整 S01–S28 安全对抗矩阵） |
+| **开放 Agent 生态** | 封闭运行时 | **MCP 2.0（`stdio` + 本地回环 HTTP/SSE）**，支持先观察后行动守卫、`<15ms` 抢占急停、LIFO 撤销栈与 SQLite WAL VFS |
 
 ---
 
-## 为什么选择 Dive Makeup？
+## 产品真实截图
 
-许多桌面 AI Agent 要么捆绑笨重的 Electron/WebView，要么一上来就盲目接管用户的鼠标和键盘。**Dive Makeup** 采用 **100% 纯 Go + MyGo 原生 GPU 界面** 洁净室自研：默认作为极轻量、零误触的 **实时屏幕只读教学伙伴** 运行，仅在您显式二次确认后才按需开启受控执行能力。
+以下截图全部采集自 Dive Makeup `v0.4.0` 在真实 macOS 14、真实 Windows 11 桌面与 MyGo 原生 GPU 渲染器中的实际运行画面：
 
-| 核心特性 | 带来的真实体验 |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/macos-real-desktop.png" width="100%" alt="Dive Makeup 悬浮控制条运行在真实 macOS 14 Sonoma 桌面" />
+      <br /><sub><strong>macOS 14 Sonoma 真机桌面</strong> — 原生状态栏图标 + 透明悬浮 LiveBar 控制条</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/windows-real-desktop.png" width="100%" alt="Dive Makeup 运行在真实 Windows 11 24H2 桌面" />
+      <br /><sub><strong>Windows 11 24H2 真机桌面（D3D11）</strong> — 顶部悬浮条 + 最小权限引导页</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/control-center-models.png" width="100%" alt="Dive Makeup 控制中心四层模型与密钥配置" />
+      <br /><sub><strong>四层模型中心（实时对话）</strong> — 通义千问、Gemini Live、OpenAI Realtime 与自定义模型</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/control-center-decision.png" width="100%" alt="Dive Makeup L1 决策模型路由配置" />
+      <br /><sub><strong>L0/L1 决策路由</strong> — 本地规则、Gemini Decision 2、Cloudflare Clef 与快速结构化模型</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/control-center-grounding.png" width="100%" alt="Dive Makeup 一键场景画像与 L2 视觉定位" />
+      <br /><sub><strong>一键场景画像与 L2 定位</strong> — 离线练习 / 本地隐私 / 混合推荐 / 云端旗舰 + AX → VLM 混合解析</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/control-center-permissions.png" width="100%" alt="Dive Makeup 屏幕与权限可视化多显示器卡片" />
+      <br /><sub><strong>屏幕与权限中心</strong> — 可视化多显示器逐屏授权，绝不越权采集未授权屏幕</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/tutor-overlay-sandbox.png" width="100%" alt="Dive Makeup 透明矢量标注沙盒界面" />
+      <br /><sub><strong>白板 DSL v2 透明标注</strong> — 零密钥离线练习沙盒上的矢量高亮、圆圈与指示标签</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/replay-timeline.png" width="100%" alt="Dive Makeup 原生 GPU 回放时间轴" />
+      <br /><sub><strong>原生 GPU 回放时间轴</strong> — 脱敏步骤逐帧回放与标注层同步投影</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## v0.4.0 核心亮点
+
+`v0.4.0` 完整落地 5 个阶段的能力升级，全面覆盖模型自由度、精准定位、纵深安全、`$0` 本地教学与 Linux 正式支持：
+
+| 能力支柱 | v0.4.0 已落地能力 |
 | :--- | :--- |
-| **~30 MB 原生 GPU** | 基于 `github.com/egoist/mygo` Signals 响应式原生架构，零 Electron、零 WebView；秒级启动，支持真 `Alpha == 0` 透明点击穿透标注与高分屏清晰渲染。 |
-| **M1 默认只读隔离** | 默认界面 `cmd/dive` 在编译层面 **零链接** 任何系统写入、Broker、键鼠注入或 SQLite 依赖，由跨 4 大目标架构的 CI AST 白名单门禁持续把关。 |
-| **物理键鼠随时接管** | 双击 `Esc`、点击悬浮条“停止”按钮，或直接触碰物理鼠标/键盘，立即撤销当前执行租约、清空标注并由看门狗 `dive-supervisor` 兜底释放按住的按键，杜绝卡键。 |
-| **开放 BYOK、8 语言与 MCP** | 内置实时对话 / L1 决策模型 / L3 通用大模型（DeepSeek/Claude/Ollama）三层配置与一键连通性测试，支持 8 种语言及跟随系统语言自动切换，并通过官方 Go MCP SDK（`stdio`）一键接入 Claude Desktop、Cursor 或 Codex。 |
+| **四层模型中心与场景画像** | 4 套一键场景画像（离线练习 / 本地隐私 / 混合推荐 / 云端旗舰），完整 L0/L1/L2/L3 与独立 STT/TTS 路由，可选 CLI 订阅桥接（[ADR-0006](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)），**切换 `BaseURL` 自动清空旧 Key 防串号**与前缀校验守卫。 |
+| **精准感知与混合定位** | **AX/UIA → SoM → 编号导航 → VLM** 混合定位管线（[ADR-0005](docs/adr/0005-m15-optional-accessibility-boundaries.md)）、36 槽防重叠 Set-of-Mark 编号叠加、**Windows HDR SDR 白点亮度 LUT 校准**、自适应采集缓存与 6 时钟端到端延迟观测。 |
+| **纵深安全体系（S01–S28）** | 三级 Fail-Closed 审批策略与 **8 语种不可逆动作硬下限**、`needsHand` 禁用语音误放行、`patchMatches` &amp; PlanningWatch 视觉漂移检测、**读到底部 + 350ms 武装**独立审批窗 `cmd/dive-approval`、**单应用隐私模式（`FrameGuard`）**、`PasswordGuard`（`strict`/`blur`/`redact`）、VFS 来源防投毒与 LIFO **`ActionJournal` 撤销栈**。 |
+| **白板 DSL v2 与 $0 本地教学** | 60fps 渐进矢量笔迹绘制、`bbox` 反馈与增量 `erase(ids)`、密码输入框禁画护栏、**`$0` 本地 GuideMode 步进引导与 LocalWatcher**、语音/文字实时中途纠偏队列、安全工作流模板与 LiveBar 智能避让。 |
+| **MCP 2.0 与 Linux M4 正式版** | 先观察后行动守卫（30s 一次性帧令牌）、`<15ms` 抢占急停、带常量时间 Bearer 与 Host DNS-Rebinding 防护的本地回环 HTTP/SSE 桥接、**Linux Wayland/wlroots 8 变换与 X11 正式支持**、`--doctor --json`、`--bench --json`、可选 `--check-update` 与 **6 目标架构 `CGO_ENABLED=0` CI 门禁**。 |
 
 ---
 
@@ -68,8 +119,8 @@
   <img src="./docs/assets/readme/zh/workflow.svg" width="100%" alt="Dive Makeup 四步人机协同闭环：隐私边界观察、透明画圈指引、隔离审批执行、随时物理接管" />
 </p>
 
-- **系统级自画面排除，零自污染**：在 macOS 使用 `SCContentFilter`、在 Windows 使用 `WDA_EXCLUDEFROMCAPTURE` 精确排除自身悬浮条与标注窗，并配合区域遮蔽兜底与自污染自动检测，避免模型“看见自己画的圈”陷入死循环。
-- **隐私安全硬下限**：前台切换至密码管理器、系统认证窗、安全输入（SecureInput）、锁屏或受保护终端时自动暂停或遮蔽采集。
+- **系统级自画面排除，零自污染**：在 macOS 使用 `SCContentFilter`、在 Windows 使用 `WDA_EXCLUDEFROMCAPTURE`、在 Linux 使用 Portal/X11 排除自身悬浮条与标注窗，配合区域遮蔽兜底与自污染自动检测，避免模型“看见自己画的圈”陷入死循环。
+- **隐私安全硬下限**：前台切换至密码管理器、系统认证窗、安全输入（SecureInput）、锁屏或受保护终端时自动暂停或遮蔽采集；并支持单应用 **Private Mode** 将采集严格裁剪至唯一授权应用 PID。
 - **内置离线沙盒与原生 GPU 回放**：无需 API Key 即可在 3 套内置离线练习工作区体验实时画圈指引，并可在 100% 原生 GPU 时间轴中逐帧回放任务过程。
 
 ---
@@ -80,9 +131,9 @@
 
 | 操作系统 | 支持架构 | 发布产物 | 支持状态 |
 | :--- | :--- | :--- | :--- |
-| **macOS 14+** | `arm64`, `amd64` | `.dmg`、`.app.tar.gz` | **完整原生支持** — ScreenCaptureKit、CoreGraphics、AudioCapture、CGEventTap；正式发布流水线已启用 Apple Developer ID 签名与官方公证 |
-| **Windows 10/11** | `amd64`, `arm64` | `.msix`、`-portable.zip` | **完整原生支持** — DXGI 桌面采集、`WDA` 窗口排除、`SendInput`、底层物理键鼠抢占钩子 |
-| **Linux** | `amd64`, `arm64` | `-preview.tar.gz`、`.deb`、`.rpm` | **Preview 预览版** — MyGo GTK4/Vulkan 原生界面、3 套离线沙盒、Replay 回放、SQLite/VFS、`SO_PEERCRED` IPC 与 MCP stdio（原生 PipeWire/X11 采集与键鼠执行在 M4 前默认安全关闭） |
+| **macOS 14+** | `arm64`, `amd64` | `.dmg`、`.app.tar.gz` | **完整原生支持** — ScreenCaptureKit、CoreGraphics、AudioCapture、CGEventTap 与可选 AX 定位；正式发布启用 Apple Developer ID 签名与官方公证 |
+| **Windows 10/11** | `amd64`, `arm64` | `.msix`、`-portable.zip` | **完整原生支持** — DXGI 桌面采集、HDR LUT 映射、`WDA` 窗口排除、`SendInput`、Win32 UIA 定位与底层物理键鼠抢占钩子 |
+| **Linux（Wayland &amp; X11）** | `amd64`, `arm64` | `.deb`、`.rpm`、`.tar.gz` | **M4 正式支持** — MyGo GTK4/Vulkan 原生界面、XDG Desktop Portal / PipeWire 与 X11 采集、wlroots 8 变换坐标、`SO_PEERCRED` IPC 与 MCP 2.0 |
 
 ---
 
@@ -96,15 +147,18 @@
 # 编译全部 7 个兄弟进程二进制
 go build -o bin/ ./cmd/...
 
-# 启动 Dive Makeup（默认进入 M1 只读教学模式；支持 --lang zh / --lang en）
+# 启动 Dive Makeup（默认进入 M1 只读教学模式；默认跟随系统语言，支持 8 种界面语言）
 ./bin/dive-launcher --lang zh
 ```
 
-### 2. 离线体检、零网络评测与 MCP 配置
+### 2. 离线体检、性能基准、零网络评测与 MCP 配置
 
 ```bash
-# 运行离线只读健康体检（零网络访问，绝不输出任何凭据）
-./bin/dive-launcher --doctor
+# 严格只读健康体检（零网络访问，绝不输出任何凭据；支持 --json）
+./bin/dive-launcher --doctor --json
+
+# 运行内置本地微基准（DSL 解析 p95、画布误差、停顿率）
+./bin/dive-launcher --bench --json
 
 # 运行零网络确定性评测套件（3 套沙盒 + DSL 解析 + L0 决策规则）
 ./bin/dive-launcher --eval
@@ -114,17 +168,20 @@ go build -o bin/ ./cmd/...
 ```
 
 <details>
-<summary><strong>开发者完整门禁校验与本地打包命令</strong></summary>
+<summary><strong>开发者完整门禁校验、开源协议审计与本地打包命令</strong></summary>
 
 ```bash
-# 运行全部 CI 安全与跨平台门禁（Zero-MyGo、ADR-0002/0004 白名单、AST 门禁 2b–2e、
-# 7 二进制 × 4 架构 CGO_ENABLED=0 交叉编译、全量单测、CGO_ENABLED=1 -race、go vet）
+# 运行全部 CI 安全与 6 目标架构跨平台门禁（Zero-MyGo、ADR-0002/0004/0005/0006 白名单、
+# AST 门禁 2b–2e、7 二进制 × 6 架构 CGO_ENABLED=0 交叉编译、全量单测、CGO_ENABLED=1 -race、go vet）
 ./scripts/check_gates.sh
 
+# 审计全部第三方 Go 依赖开源协议（强制仅允许 MIT/BSD/ISC/Apache-2.0）
+./scripts/check_third_party_licenses.sh
+
 # 本地构建可复现桌面安装包
-VERSION=0.2.6 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.2.6 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.2.6 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.4.0 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.4.0 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.4.0 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>
@@ -133,7 +190,7 @@ VERSION=0.2.6 ARCH=amd64 ./scripts/package_linux.sh
 
 ## 多进程纵深隔离架构
 
-Dive Makeup 将 MyGo 原生 GPU 界面层与 **零 MyGo 纯 Go 核心引擎** 彻底解耦（覆盖 `darwin/arm64`、`darwin/amd64`、`windows/amd64`、`windows/arm64` 的 `CGO_ENABLED=0` 构建）。即便 UI 层未来替换或遭遇异常，写操作权限仍严格封锁在操作系统级身份校验 + HMAC 认证 IPC 与独立审批进程之后。
+Dive Makeup 将 MyGo 原生 GPU 界面层与 **零 MyGo 纯 Go 核心引擎** 彻底解耦（覆盖 `darwin/arm64`、`darwin/amd64`、`windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm64` 全部 6 目标的 `CGO_ENABLED=0` 构建）。即便 UI 层未来替换或遭遇异常，写操作权限仍严格封锁在操作系统级身份校验 + HMAC 认证 IPC 与独立审批进程之后。
 
 <p align="center">
   <img src="./docs/assets/readme/zh/architecture.svg" width="100%" alt="Dive Makeup 多进程纵深安全隔离架构图：涵盖 dive-launcher、只读 dive UI、M1.5 受控执行平面与 M2/M3 开放式 Harness" />
@@ -141,29 +198,19 @@ Dive Makeup 将 MyGo 原生 GPU 界面层与 **零 MyGo 纯 Go 核心引擎** �
 
 | 二进制进程 | 核心职责 | 硬性安全隔离门禁 |
 | :--- | :--- | :--- |
-| `cmd/dive-launcher` | `.app` / MSIX 唯一用户入口、模式编排器、`--mcp-stdio`、`--print-mcp-config`、`--doctor`、`--eval` | 零 MyGo（Gate 1）、严禁链接 Broker/Executor/Store/SQLite（Gate 2e） |
-| `cmd/dive` | 原生 GPU 只读教学界面、Onboarding、设置、悬浮条模式切换、原生 Replay 回放 | ADR-0002/0004 白名单、AST 门禁 2b–2d + `uiclient-readonly`、零写入/存储/直连 IPC |
-| `cmd/dive-broker` | 会话唯一 `SafetyBroker`、OS 身份 + HMAC-SHA256 双向认证 AF_UNIX IPC、OS 执行器、SQLite 单写者 | 零 MyGo（Gate 1）、未就绪接管监听与目标校验前拒绝启动写入、继承 stdin 管道握手 |
-| `cmd/dive-approval` | 极简常驻独立交互审批窗（强制武装后的全新鼠标按压释放手势，屏蔽键盘回车误触） | 严禁链接 DSL/UI/`uiclient`/launcher/Broker/Executor/Store（Gate 3） |
+| `cmd/dive-launcher` | `.app` / MSIX / Linux 唯一用户入口、模式编排器、`--mcp-stdio`、`--print-mcp-config`、`--doctor`、`--bench`、`--eval` | 零 MyGo（Gate 1）、严禁链接 Broker/Executor/Store/SQLite（Gate 2e） |
+| `cmd/dive` | 原生 GPU 只读教学界面、Onboarding、四层模型控制中心、悬浮条模式切换、白板叠加层、原生 Replay 回放 | ADR-0002/0004 白名单、AST 门禁 2b–2d + `uiclient-readonly`、零写入/存储/直连 IPC |
+| `cmd/dive-broker` | 会话唯一 `SafetyBroker`、OS 身份 + HMAC-SHA256 双向认证 AF_UNIX IPC、OS 执行器、`ActionJournal` 撤销栈、SQLite 单写者 | 零 MyGo（Gate 1）、未就绪接管监听与目标校验前拒绝启动写入、继承 stdin 管道握手 |
+| `cmd/dive-approval` | 极简常驻独立交互审批窗（读到底部 + 350ms 武装全新鼠标按压释放手势，屏蔽键盘回车误触） | 严禁链接 DSL/UI/`uiclient`/launcher/Broker/Executor/Store（Gate 3） |
 | `cmd/dive-supervisor` | Broker 看门狗与崩溃兜底 `InputLedger` 按键释放器（独立于 Windows Job Object） | 零 MyGo（Gate 1） |
-| `cmd/dive-runtime` | 双引擎提议器（实时教学 + OpenAI/Anthropic 兼容经典规划器、L0–L3 分层决策与后置校验） | 零 MyGo（Gate 1）、严禁链接 Broker/Executor/Store（Gate 2e） |
-| `cmd/dive-mcp` | 官方 Go MCP SDK（`stdio`）服务，向外部 Coding Agent 暴露受控桌面工具 | 零 MyGo（Gate 1）、严禁链接 Broker/Executor/Store（Gate 2e）、stdout 纯净 JSON-RPC |
-
-<details>
-<summary><strong>展开查看：M1 / M1.5 / M2 / M3 安全与持久化边界细则</strong></summary>
-
-- **统一启动器（[ADR-0004](docs/adr/0004-unified-launcher-roleui-ipc.md)）**：启动默认仅运行只读 `cmd/dive`（不触发辅助功能或输入监控权限弹窗）；仅在用户在界面内显式二次确认后，才通过继承 `stdin` 管道启动 `dive-broker`、`cmd/dive-approval` 与 `dive-supervisor`；`--mcp-stdio` 采用动态按需授权，不落盘静态票据文件。
-- **M1 只读教学（[ADR-0002](docs/adr/0002-m1-readonly-boundaries.md)）**：绝不直接导入 `internal/ipc`，所有只读 `RoleUI` 通信严格收口至经 AST 审计的 `internal/uiclient`；仅申请“屏幕录制”与可选“麦克风”。
-- **M1.5 受控执行（[ADR-0003](docs/adr/0003-m15-controlled-execution.md)）**：审批挑战 `ApprovalChallenge` 与 `ChallengeNonce` 严格限定在 `SafetyBroker` 与 `cmd/dive-approval` 之间；提供零 CGO 的 macOS CoreGraphics 与 Windows `SendInput` 执行器；内置 L0–L3 分层决策引擎（`gemini-decision-2`、Cloudflare `clef-flash`、OpenCode Go `deepseek-v4.1-flash`）。
-- **M2/M3 持久化与开放 Harness（`internal/store`、`internal/engine/classic`、`internal/mcpserver`）**：由 `dive-broker` 独享单写者纯 Go SQLite WAL（`modernc.org/sqlite`，`synchronous=FULL`、`foreign_keys=ON`、`>= 3.51.3` 版本守卫）；支持带主体 ACL 的沙盒 Markdown VFS（`notes.md`、`memory.md`、`preferences.md`、`shared/memory.md`、`task<N>/notes.md`）。
-
-</details>
+| `cmd/dive-runtime` | 双引擎提议器（实时教学 + OpenAI/Anthropic 兼容经典规划器、L0–L3 分层决策、AX/SoM 混合定位与后置校验） | 零 MyGo（Gate 1）、严禁链接 Broker/Executor/Store（Gate 2e） |
+| `cmd/dive-mcp` | 官方 Go MCP SDK（`stdio` + 本地回环 HTTP/SSE）服务，支持先观察后行动守卫与 `<15ms` 抢占急停 | 零 MyGo（Gate 1）、严禁链接 Broker/Executor/Store（Gate 2e）、stdout 纯净 JSON-RPC |
 
 ---
 
 ## 质量保障、模糊测试与真机 E2E
 
-Dive Makeup 结合了 Go 原生模糊测试、微基准测试、防漏跑视觉清单门禁与真实桌面操作系统 E2E 自动化验证：
+Dive Makeup 结合了 Go 原生模糊测试、协议黄金契约样本（`tests/fixtures/protocol_fixtures.jsonl`）、S01–S28 对抗安全矩阵、防漏跑视觉清单门禁与真实桌面操作系统 E2E 自动化验证：
 
 ```bash
 # 针对 6 大核心包执行 Go 原生模糊测试（dsl、ipc、domain、privacy、realtime/{qwen,gemini}、store）
@@ -176,7 +223,7 @@ make bench
 make visual-offline
 ```
 
-真机桌面级自动化验收详情（包含 Windows 11 `pywinauto` UIA + 透明穿透 + 强杀 Broker 恢复、macOS `CGWindow`/`AXUIElement` + 密码管理器隐私对抗、以及独立 `@midscene/computer` 黑盒 AI 体验探索）请参见 **[`qa/README.md`](qa/README.md)**。
+真机桌面级自动化验收详情（包含 Windows 11 `pywinauto` UIA + 透明穿透 + 强杀 Broker 恢复、macOS `CGWindow`/`AXUIElement` + 密码管理器隐私对抗、Ubuntu X11/Wayland 实测，以及独立 `@midscene/computer` 黑盒 AI 体验探索）请参见 **[`qa/README.md`](qa/README.md)**。
 
 ---
 
@@ -190,6 +237,8 @@ Dive Makeup 为 **100% 洁净室（Clean-Room）** Apache-2.0 开源实现，不
 - [ADR-0002：M1 只读隔离边界](docs/adr/0002-m1-readonly-boundaries.md)
 - [ADR-0003：M1.5 受控执行与 SafetyBroker](docs/adr/0003-m15-controlled-execution.md)
 - [ADR-0004：统一多进程启动器与只读 RoleUI IPC](docs/adr/0004-unified-launcher-roleui-ipc.md)
+- [ADR-0005：M1.5 可选辅助功能定位边界](docs/adr/0005-m15-optional-accessibility-boundaries.md)
+- [ADR-0006：可选 CLI 订阅桥接信任边界](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)
 - [Clean-Room 来源与合规声明](docs/CLEANROOM.md)
 - [Microsoft Store 7.20 合规披露草案](docs/compliance/ms-store-7.20-draft.md)
 - [Apache-2.0 开源协议](LICENSE)

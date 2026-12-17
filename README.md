@@ -9,7 +9,7 @@
 </p>
 
 <p>
-  <strong>Open-source, cross-platform Skydive alternative</strong> — a 100% Go + MyGo Native GPU real-time visual desktop tutor &amp; controllable AI Computer Use companion for macOS 14+, Windows 10/11, and Linux.
+  <strong>Open-source, cross-platform Skydive alternative</strong> — a 100% Go + MyGo Native GPU real-time visual desktop tutor &amp; controllable AI Computer Use companion for macOS 14+, Windows 10/11, and Linux (Wayland &amp; X11).
 </p>
 
 <p>
@@ -23,8 +23,9 @@
 
 <p>
   <a href="#looking-for-an-open-source-skydive-alternative">Skydive Alternative</a> ·
+  <a href="#product-screenshots">Screenshots</a> ·
+  <a href="#whats-new-in-v040">What's New in v0.4.0</a> ·
   <a href="#downloads--platform-support">Downloads</a> ·
-  <a href="#how-it-works">How It Works</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#architecture--isolation">Architecture</a> ·
   <a href="#qa-fuzzing--real-os-e2e">QA &amp; Verification</a> ·
@@ -37,28 +38,78 @@
 
 ## Looking for an Open-Source Skydive Alternative?
 
-If you like the live screen-annotation and voice-guided desktop workflow pioneered by **OpenAI Skydive**, but need **Windows support**, **macOS 14+ compatibility**, **open-source auditability**, or **bring-your-own models (BYOK)**, **Dive Makeup** is built cleanly from scratch for that exact role:
+If you like the live screen-annotation and voice-guided desktop workflow pioneered by **OpenAI Skydive**, but need **Windows 10/11 &amp; Linux support**, **macOS 14+ compatibility**, **open-source auditability**, or **bring-your-own models (BYOK) &amp; local `$0` tutoring**, **Dive Makeup** is built cleanly from scratch for that exact role:
 
-| Dimension | OpenAI Skydive (Proprietary) | Dive Makeup (Open-Source Alternative) |
+| Dimension | OpenAI Skydive (Proprietary) | Dive Makeup v0.4.0 (Open-Source Alternative) |
 | :--- | :--- | :--- |
-| **OS Support** | macOS 26+ only at launch | **macOS 14+ (`arm64`/`amd64`)**, **Windows 10/11 (`amd64`/`arm64`)**, **Linux Preview** |
-| **License & Source** | Closed-source companion inside ChatGPT | **100% Clean-Room Apache-2.0** pure Go + MyGo Native GPU |
-| **Models & Pricing** | Locked to ChatGPT Pro / Business Premium | **3-Tier BYOK Models** — Realtime (Qwen Omni, Gemini Live, OpenAI Realtime, Custom), L1 Decision (Local/Gemini Decision 2/Cloudflare Clef/Flash), L3 Planner (DeepSeek, OpenAI, Claude, Ollama) |
-| **Default Permissions** | High-privilege desktop automation | **M1 Read-Only by Default** (zero OS write packages linked; explicit opt-in for M1.5 writes) |
-| **Agent Interop** | Closed runtime | **Official Go MCP SDK (`stdio`)** for Claude Desktop, Cursor &amp; Codex + SQLite WAL / VFS |
+| **OS Support** | macOS 26+ only at launch | **macOS 14+ (`arm64`/`amd64`)**, **Windows 10/11 (`amd64`/`arm64`)**, **Linux Wayland &amp; X11 (`amd64`/`arm64`)** |
+| **License &amp; Runtime** | Closed-source companion inside ChatGPT | **100% Clean-Room Apache-2.0** pure Go + MyGo Native GPU (~30 MB RSS, zero Electron / WebView) |
+| **Models &amp; Pricing** | Locked to ChatGPT Pro / Business Premium | **4-Tier BYOK Model Studio + 4 One-Click Profiles** — Realtime (Qwen Omni, Gemini Live, OpenAI Realtime, Custom), L1 Decision (L0 Local / Gemini Decision 2 / Cloudflare Clef / OpenAI Decisions `gpt-6-luna` / TypeSafe Jev / Flash), L2 Grounding (AX/UIA + SoM + VLM), L3 Planner + Independent STT/TTS &amp; CLI Subscription Bridges |
+| **Default Permissions** | High-privilege desktop automation | **M1 Read-Only by Default** (zero OS write packages linked; explicit opt-in for M1.5 writes; S01–S28 security matrix) |
+| **Agent Interop** | Closed runtime | **MCP 2.0 (`stdio` + loopback HTTP/SSE)** with Observe-First guard, `<15ms` preemptive stop, LIFO `ActionJournal` undo &amp; SQLite WAL VFS |
 
 ---
 
-## Why Dive Makeup?
+## Product Screenshots
 
-Most desktop AI agents either bundle a heavy browser shell or jump straight to blind mouse clicks. **Dive Makeup** is a clean-room, open-source desktop companion built in **100% Go + MyGo Native GPU** that starts as a lightweight **read-only visual tutor** and only unlocks OS input control when you explicitly opt in.
+Every screenshot below is captured directly from Dive Makeup `v0.4.0` running natively on real macOS 14, real Windows 11, and MyGo's native GPU renderer.
 
-| Capability | What It Means for You |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/macos-real-desktop.png" width="100%" alt="Dive Makeup floating LiveBar on real macOS 14 Sonoma desktop" />
+      <br /><sub><strong>Real macOS 14 Sonoma</strong> — Native menu bar icon + floating click-safe LiveBar</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/windows-real-desktop.png" width="100%" alt="Dive Makeup LiveBar and Onboarding on real Windows 11 24H2 desktop" />
+      <br /><sub><strong>Real Windows 11 24H2 (D3D11)</strong> — Floating LiveBar + minimal-permission Onboarding</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Dive Makeup Control Center 4-Tier Models and Keys" />
+      <br /><sub><strong>4-Tier Model Studio (Realtime)</strong> — Qwen3.8 Omni, Gemini 4 Live, OpenAI Realtime &amp; Custom BYOK</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="Dive Makeup Control Center L1 Decision Engine" />
+      <br /><sub><strong>L0/L1 Decision Routing</strong> — Local Rules, Gemini Decision 2, Cloudflare Clef &amp; Fast Structured LLM</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/control-center-grounding.png" width="100%" alt="Dive Makeup Control Center Profiles and L2 Grounding" />
+      <br /><sub><strong>One-Click Profiles &amp; L2 Grounding</strong> — Offline / Local / Hybrid / Flagship + AX → VLM hybrid grounding</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/control-center-permissions.png" width="100%" alt="Dive Makeup Control Center Screen and Permissions with multi-display cards" />
+      <br /><sub><strong>Screen &amp; Permissions</strong> — Explicit per-display authorization with visual display cards</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/tutor-overlay-sandbox.png" width="100%" alt="Dive Makeup transparent Tutor Whiteboard Overlay on offline practice sandbox" />
+      <br /><sub><strong>Whiteboard DSL v2 Overlay</strong> — Click-through vector callouts over built-in zero-key practice sandboxes</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/replay-timeline.png" width="100%" alt="Dive Makeup Native GPU Replay Timeline" />
+      <br /><sub><strong>Native GPU Replay Timeline</strong> — Sanitized step-by-step audit playback with overlay projection</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## What's New in v0.4.0
+
+`v0.4.0` completes the 5-phase engineering architecture across model flexibility, visual precision, defense-in-depth safety, `$0` local tutoring, and formal Linux support:
+
+| Pillar | Capabilities Delivered in v0.4.0 |
 | :--- | :--- |
-| **~30 MB Native GPU UI** | Built on `github.com/egoist/mygo` Signals API with zero Electron and zero WebView. Fast startup, true `Alpha == 0` transparent click-through overlays, and crisp HiDPI rendering. |
-| **Read-Only Tutor by Default** | The default `cmd/dive` UI binary compiles with **zero** OS write, broker, input-injection, or SQLite packages linked—enforced by CI AST allowlists across all 4 targets. |
-| **Millisecond Human Takeover** | Double-Esc, the LiveBar Stop button, or physically touching your mouse/keyboard immediately revokes active write leases, clears overlays, and lets `dive-supervisor` release held keys. |
-| **Open BYOK, 8 Languages & MCP** | Configure 3-tier models (Realtime + L1 Decision + L3 General Planner like DeepSeek/Claude/Ollama) with OS Keychain isolation, auto-follow 8 OS languages (`zh`/`en`/`zh-TW`/`ja`/`de`/`ko`/`es`/`fr`), and connect Claude Desktop, Cursor, or Codex via official Go MCP SDK (`stdio`). |
+| **4-Tier Model Studio &amp; Profiles** | 4 one-click profiles (`Offline Practice`, `Local Private`, `Balanced Hybrid`, `Flagship Cloud`), full L0/L1/L2/L3 + independent STT/TTS routing, opt-in CLI Subscription Bridges ([ADR-0006](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)), **auto key-clear on `BaseURL` change**, and prefix-mismatch guards. |
+| **Precision Perception &amp; Grounding** | Hybrid **AX/UIA → SoM → Numbered Nav → VLM** grounding ([ADR-0005](docs/adr/0005-m15-optional-accessibility-boundaries.md)), 36-slot anti-overlap Set-of-Mark overlays, **Windows HDR SDR-White-Level LUT** calibration, adaptive capture cache, and 6-clock end-to-end latency telemetry. |
+| **Defense-in-Depth Safety (S01–S28)** | 3-tier fail-closed approval policy with **8-language irreversible hard floors**, `needsHand` voice-approval ban, `patchMatches` &amp; PlanningWatch visual drift detection, **Read-to-Bottom + 350ms armed** `cmd/dive-approval`, **Private Mode (`FrameGuard`)**, `PasswordGuard` (`strict`/`blur`/`redact`), anti-poisoning VFS provenance, and LIFO **`ActionJournal` undo**. |
+| **Whiteboard DSL v2 &amp; `$0` GuideMode** | 60fps progressive vector ink strokes, `bbox` feedback + incremental `erase(ids)`, fail-closed password-rect exclusion, **`$0` local GuideMode &amp; LocalWatcher**, live barge-in steering queue, safe workflow templates, and LiveBar geometry dodge. |
+| **MCP 2.0 &amp; Formal Linux M4** | Observe-First Guard (30s single-use frame tokens), `<15ms` preemptive stop, loopback HTTP/SSE MCP bridge with constant-time Bearer + Host DNS-rebinding defense, **formal Linux Wayland/wlroots (8 transforms) + X11 support**, `--doctor --json`, `--bench --json`, opt-in `--check-update`, and **6-target `CGO_ENABLED=0` CI gates**. |
 
 ---
 
@@ -68,27 +119,27 @@ Most desktop AI agents either bundle a heavy browser shell or jump straight to b
   <img src="./docs/assets/readme/en/workflow.svg" width="100%" alt="Four-step safe visual tutoring and takeover workflow: Observe Privately, Guide Visually, Approve Writes, Takeover Anytime" />
 </p>
 
-- **Zero Self-Pollution**: Excludes its own floating LiveBar and annotation windows via native OS capture filters (`SCContentFilter` on macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows) with region-mask fallback and automated self-pollution detection.
-- **Privacy Hard Floors**: Automatically pauses or masks capture when password managers, OS authentication prompts, SecureInput fields, lock screens, or protected terminals take focus.
-- **Built-In Offline Sandboxes & Replay**: Practice visual annotations with zero API key or network access across 3 built-in mock workspaces, and inspect steps on a 100% native GPU Replay timeline.
+- **Zero Self-Pollution**: Excludes its own floating LiveBar and annotation windows via native OS capture filters (`SCContentFilter` on macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows, Portal/X11 exclusion on Linux) with region-mask fallback and automated self-pollution detection.
+- **Privacy Hard Floors**: Automatically pauses or masks capture when password managers, OS authentication prompts, SecureInput fields, lock screens, or protected terminals take focus—plus explicit **Private Mode** locking capture to a single authorized app PID.
+- **Built-In Offline Sandboxes &amp; Replay**: Practice visual annotations with zero API key or network access across 3 built-in mock workspaces, and inspect steps on a 100% native GPU Replay timeline.
 
 ---
 
-## Downloads & Platform Support
+## Downloads &amp; Platform Support
 
 Download prebuilt installers from **[GitHub Releases](https://github.com/web-casa/divemakeup/releases)**.
 
 | Platform | Architectures | Release Packages | Status |
 | :--- | :--- | :--- | :--- |
-| **macOS 14+** | `arm64`, `amd64` | `.dmg`, `.app.tar.gz` | **Full Native** — ScreenCaptureKit, CoreGraphics, AudioCapture, CGEventTap; Developer ID signing & Apple notarization enabled on release builds |
-| **Windows 10/11** | `amd64`, `arm64` | `.msix`, `-portable.zip` | **Full Native** — DXGI Desktop Duplication, `WDA` exclusion, `SendInput`, low-level input hooks |
-| **Linux** | `amd64`, `arm64` | `-preview.tar.gz`, `.deb`, `.rpm` | **Preview** — MyGo GTK4/Vulkan UI, 3 offline sandboxes, Replay, SQLite/VFS, `SO_PEERCRED` IPC, MCP stdio (native PipeWire/X11 capture & input fail closed until M4) |
+| **macOS 14+** | `arm64`, `amd64` | `.dmg`, `.app.tar.gz` | **Full Native** — ScreenCaptureKit, CoreGraphics, AudioCapture, CGEventTap, optional AX grounding; Developer ID signing &amp; Apple notarization enabled on releases |
+| **Windows 10/11** | `amd64`, `arm64` | `.msix`, `-portable.zip` | **Full Native** — DXGI Desktop Duplication, HDR LUT tone-mapping, `WDA` exclusion, `SendInput`, Win32 UIA grounding &amp; low-level input hooks |
+| **Linux (Wayland &amp; X11)** | `amd64`, `arm64` | `.deb`, `.rpm`, `.tar.gz` | **Formal M4 Support** — MyGo GTK4/Vulkan UI, XDG Desktop Portal / PipeWire + X11 capture, 8-transform wlroots geometry, `SO_PEERCRED` IPC, and MCP 2.0 |
 
 ---
 
 ## Quick Start
 
-### 1. Build & Launch Locally
+### 1. Build &amp; Launch Locally
 
 Requires **Go 1.27.5** (`GOTOOLCHAIN=local`). Always launch through `dive-launcher`, which orchestrates sibling binaries and defaults to read-only Tutor mode:
 
@@ -96,15 +147,18 @@ Requires **Go 1.27.5** (`GOTOOLCHAIN=local`). Always launch through `dive-launch
 # Build all 7 sibling binaries
 go build -o bin/ ./cmd/...
 
-# Launch Dive Makeup (defaults to read-only M1 Tutor UI; pass --lang zh or --lang en)
+# Launch Dive Makeup (defaults to read-only M1 Tutor UI; follows OS language across 8 locales)
 ./bin/dive-launcher --lang en
 ```
 
-### 2. Offline Diagnostics, Zero-Network Eval & MCP Setup
+### 2. Diagnostics, Benchmarks, Zero-Network Eval &amp; MCP Setup
 
 ```bash
-# Verify local permissions, binaries, and privacy health (zero network, zero secrets printed)
-./bin/dive-launcher --doctor
+# Strictly read-only health check (zero network, zero secrets printed; supports --json)
+./bin/dive-launcher --doctor --json
+
+# Run built-in local micro-benchmarks (DSL parse p95, canvas error, stall rate)
+./bin/dive-launcher --bench --json
 
 # Run deterministic offline evaluation suite (3 sandboxes + DSL parser + L0 Decision rules)
 ./bin/dive-launcher --eval
@@ -114,26 +168,29 @@ go build -o bin/ ./cmd/...
 ```
 
 <details>
-<summary><strong>Developer Gates & Reproducible Local Packaging Commands</strong></summary>
+<summary><strong>Developer Gates, License Audit &amp; Reproducible Local Packaging Commands</strong></summary>
 
 ```bash
-# Full CI verification suite (Zero-MyGo gate, ADR-0002/0004 allowlists, AST Gates 2b–2e,
-# 7 binaries x 4 targets CGO_ENABLED=0 cross-compile, unit tests, CGO_ENABLED=1 -race, go vet)
+# Full CI verification suite (Zero-MyGo gate, ADR-0002/0004/0005/0006 allowlists, AST Gates 2b–2e,
+# 7 binaries x 6 targets CGO_ENABLED=0 cross-compile, unit tests, CGO_ENABLED=1 -race, go vet)
 ./scripts/check_gates.sh
 
+# Audit all third-party Go module licenses (enforces permissive MIT/BSD/ISC/Apache-2.0 only)
+./scripts/check_third_party_licenses.sh
+
 # Build reproducible installers locally
-VERSION=0.2.6 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.2.6 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.2.6 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.4.0 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.4.0 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.4.0 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>
 
 ---
 
-## Architecture & Isolation
+## Architecture &amp; Isolation
 
-Dive Makeup strictly separates its MyGo GPU interface from a **Zero-MyGo pure-Go core** (`CGO_ENABLED=0` across `darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`). Even if the UI were ever swapped or compromised, write privileges remain fenced behind OS-verified, HMAC-authenticated IPC and an isolated approval process.
+Dive Makeup strictly separates its MyGo GPU interface from a **Zero-MyGo pure-Go core** (`CGO_ENABLED=0` across all 6 targets: `darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`). Even if the UI were ever swapped or compromised, write privileges remain fenced behind OS-verified, HMAC-authenticated IPC and an isolated approval process.
 
 <p align="center">
   <img src="./docs/assets/readme/en/architecture.svg" width="100%" alt="Dive Makeup multi-process defense-in-depth isolation architecture across dive-launcher, read-only dive UI, M1.5 SafetyBroker plane, and M2/M3 harness" />
@@ -141,29 +198,19 @@ Dive Makeup strictly separates its MyGo GPU interface from a **Zero-MyGo pure-Go
 
 | Binary | Responsibility | Hard Isolation Gate |
 | :--- | :--- | :--- |
-| `cmd/dive-launcher` | Unified `.app` / MSIX entry point, mode orchestrator, `--mcp-stdio`, `--print-mcp-config`, `--doctor`, `--eval` | Zero-MyGo (Gate 1), zero Broker/Executor/Store/SQLite (Gate 2e) |
-| `cmd/dive` | Native GPU Read-Only Tutor UI, Onboarding, Settings, LiveBar Mode Switch, Native Replay | ADR-0002/0004 allowlist, AST Gates 2b–2d + `uiclient-readonly`, zero write/store/direct-IPC |
-| `cmd/dive-broker` | Sole login-session `SafetyBroker`, OS-peer + HMAC-SHA256 AF_UNIX IPC server, OS executor, single-writer SQLite WAL | Zero-MyGo (Gate 1), fail-closed takeover monitor & target verification, inherited stdin pipe bootstrap |
-| `cmd/dive-approval` | Minimal persistent isolated interactive approval window (fresh armed pointer gesture only; keyboard activation blocked) | Zero DSL/UI/`uiclient`/launcher/Broker/Executor/Store (Gate 3) |
-| `cmd/dive-supervisor` | Broker watchdog & crash-recovery `InputLedger` key/button releaser (outside Windows Job Object) | Zero-MyGo (Gate 1) |
-| `cmd/dive-runtime` | Dual-engine proposer (Realtime Tutor + Classic OpenAI/Anthropic-compat planner with L0–L3 Decision & verifier) | Zero-MyGo (Gate 1), zero Broker/Executor/Store (Gate 2e) |
-| `cmd/dive-mcp` | Official Go MCP SDK (`stdio`) server exposing safe desktop tools to external coding agents | Zero-MyGo (Gate 1), zero Broker/Executor/Store (Gate 2e), stdout JSON-RPC only |
-
-<details>
-<summary><strong>Deep Dive: M1 / M1.5 / M2 / M3 Security & Persistence Boundaries</strong></summary>
-
-- **Unified Launcher ([ADR-0004](docs/adr/0004-unified-launcher-roleui-ipc.md))**: Launches only read-only `cmd/dive` on startup (zero Accessibility or Input Monitoring prompts). Controlled execution (`dive-broker` via inherited stdin pipe bootstrap, `cmd/dive-approval`, and `dive-supervisor`) starts strictly after explicit in-UI double confirmation. Dynamic `--mcp-stdio` provisioning requires zero static ticket files.
-- **M1 Read-Only Tutor ([ADR-0002](docs/adr/0002-m1-readonly-boundaries.md))**: Never imports `internal/ipc` directly; all read-only `RoleUI` calls route exclusively through AST-verified `internal/uiclient`. Requests only Screen Recording + optional Microphone.
-- **M1.5 Controlled Execution ([ADR-0003](docs/adr/0003-m15-controlled-execution.md))**: Broker-exclusive `ApprovalChallenge` nonces delivered only to `cmd/dive-approval`; zero-CGO CoreGraphics (macOS) and `SendInput` (Windows) executors; L0–L3 tiered Decision Engine (`gemini-decision-2`, Cloudflare `clef-flash`, OpenCode Go `deepseek-v4.1-flash`).
-- **M2/M3 Durable Harness (`internal/store`, `internal/engine/classic`, `internal/mcpserver`)**: Authoritative single-writer pure-Go SQLite WAL (`modernc.org/sqlite`, `synchronous=FULL`, `foreign_keys=ON`, `>= 3.51.3` guard) fenced strictly behind `dive-broker`; sandboxed Markdown VFS (`notes.md`, `memory.md`, `preferences.md`, `shared/memory.md`, `task<N>/notes.md`) with per-principal ACLs.
-
-</details>
+| `cmd/dive-launcher` | Unified `.app` / MSIX / Linux entry point, mode orchestrator, `--mcp-stdio`, `--print-mcp-config`, `--doctor`, `--bench`, `--eval` | Zero-MyGo (Gate 1), zero Broker/Executor/Store/SQLite (Gate 2e) |
+| `cmd/dive` | Native GPU Read-Only Tutor UI, Onboarding, 4-Tier Control Center, LiveBar Mode Switch, Whiteboard Overlay, Native Replay | ADR-0002/0004 allowlist, AST Gates 2b–2d + `uiclient-readonly`, zero write/store/direct-IPC |
+| `cmd/dive-broker` | Sole login-session `SafetyBroker`, OS-peer + HMAC-SHA256 AF_UNIX IPC server, OS executor, `ActionJournal` undo, single-writer SQLite WAL | Zero-MyGo (Gate 1), fail-closed takeover monitor &amp; target verification, inherited stdin pipe bootstrap |
+| `cmd/dive-approval` | Minimal persistent isolated interactive approval window (read-to-bottom + 350ms armed fresh pointer gesture only; keyboard activation blocked) | Zero DSL/UI/`uiclient`/launcher/Broker/Executor/Store (Gate 3) |
+| `cmd/dive-supervisor` | Broker watchdog &amp; crash-recovery `InputLedger` key/button releaser (outside Windows Job Object) | Zero-MyGo (Gate 1) |
+| `cmd/dive-runtime` | Dual-engine proposer (Realtime Tutor + Classic OpenAI/Anthropic-compat planner with L0–L3 Decision, AX/SoM grounding &amp; verifier) | Zero-MyGo (Gate 1), zero Broker/Executor/Store (Gate 2e) |
+| `cmd/dive-mcp` | Official Go MCP SDK (`stdio` + loopback HTTP/SSE) server with Observe-First guard and `<15ms` preemptive stop | Zero-MyGo (Gate 1), zero Broker/Executor/Store (Gate 2e), stdout JSON-RPC only |
 
 ---
 
-## QA, Fuzzing & Real-OS E2E
+## QA, Fuzzing &amp; Real-OS E2E
 
-Dive Makeup combines Go native fuzzing, micro-benchmarks, deterministic visual regression manifests, and real-OS desktop automation:
+Dive Makeup combines Go native fuzzing, golden protocol contract fixtures (`tests/fixtures/protocol_fixtures.jsonl`), S01–S28 adversarial security tests, deterministic visual regression manifests, and real-OS desktop verification:
 
 ```bash
 # Run Go native fuzzing across 6 core packages (dsl, ipc, domain, privacy, realtime/{qwen,gemini}, store)
@@ -176,22 +223,24 @@ make bench
 make visual-offline
 ```
 
-For real-OS desktop verification (`pywinauto` UIA + click-through + broker force-kill recovery on Windows 11, `CGWindow`/`AXUIElement` + privacy adversarial checks on macOS, and independent `@midscene/computer` black-box AI UX exploration), see **[`qa/README.md`](qa/README.md)**.
+For real-OS desktop verification (`pywinauto` UIA + click-through + broker force-kill recovery on Windows 11, `CGWindow`/`AXUIElement` + privacy adversarial checks on macOS, Ubuntu X11/Wayland tests, and independent `@midscene/computer` black-box AI UX exploration), see **[`qa/README.md`](qa/README.md)**.
 
 ---
 
-## Design Records & Compliance
+## Design Records &amp; Compliance
 
 Dive Makeup is a **100% Clean-Room** Apache-2.0 implementation with zero AGPL, GPL, unlicensed, or proprietary code or assets.
 
-- [Glacier Ceramic & Liquid Glass Design Specification](docs/DESIGN.md)
+- [Glacier Ceramic &amp; Liquid Glass Design Specification](docs/DESIGN.md)
 - [Product Roadmap (`v0.2.5` – `v0.4.0`)](docs/ROADMAP.md)
 - [ADR-0001: Architecture Baseline](docs/adr/0001-architecture-baseline.md)
 - [ADR-0002: M1 Read-Only Boundaries](docs/adr/0002-m1-readonly-boundaries.md)
-- [ADR-0003: M1.5 Controlled Execution & SafetyBroker](docs/adr/0003-m15-controlled-execution.md)
-- [ADR-0004: Unified Multi-Process Launcher & Read-Only RoleUI IPC](docs/adr/0004-unified-launcher-roleui-ipc.md)
-- [Clean-Room Provenance & Compliance](docs/CLEANROOM.md)
+- [ADR-0003: M1.5 Controlled Execution &amp; SafetyBroker](docs/adr/0003-m15-controlled-execution.md)
+- [ADR-0004: Unified Multi-Process Launcher &amp; Read-Only RoleUI IPC](docs/adr/0004-unified-launcher-roleui-ipc.md)
+- [ADR-0005: M1.5 Optional Accessibility Grounding Boundaries](docs/adr/0005-m15-optional-accessibility-boundaries.md)
+- [ADR-0006: Opt-In CLI Subscription Bridge Trust Boundary](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)
+- [Clean-Room Provenance &amp; Compliance](docs/CLEANROOM.md)
 - [Microsoft Store 7.20 Disclosure Draft](docs/compliance/ms-store-7.20-draft.md)
 - [Apache-2.0 License](LICENSE)
 
-> **Trademark & Independence Notice**: *Skydive* and *ChatGPT* are products/trademarks of OpenAI. **Dive Makeup** is an independent, clean-room Apache-2.0 open-source Skydive alternative and is not affiliated with, sponsored by, or endorsed by OpenAI.
+> **Trademark &amp; Independence Notice**: *Skydive* and *ChatGPT* are products/trademarks of OpenAI. **Dive Makeup** is an independent, clean-room Apache-2.0 open-source Skydive alternative and is not affiliated with, sponsored by, or endorsed by OpenAI.
