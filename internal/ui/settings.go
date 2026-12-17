@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -44,6 +46,7 @@ type SettingsState struct {
 	HardCostUSD     *ui.Signal[string]
 	ReduceMotion    *ui.Signal[bool]
 	FeedbackText    *ui.Signal[string]
+	Saving          *ui.Signal[bool]
 
 	OnSaveKey         func(key config.SecretKey, rawBytes []byte) error
 	OnClearKey        func(key config.SecretKey) error
@@ -54,6 +57,8 @@ type SettingsState struct {
 
 	baseCfg        config.Config
 	displaysEdited bool
+	saveGen        atomic.Uint64
+	syncGen        atomic.Uint64
 }
 
 // NewSettingsState initializes SettingsState from initialCfg sharing langSig.
@@ -78,7 +83,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		Displays:        ui.NewSignal(&dispCopy),
 		ShareConfig:     ui.NewSignal(&shareCopy),
 		MicEnabled:      ui.NewSignal(cfg.Audio.MicEnabled),
-		HandsFree:       ui.NewSignal(cfg.Audio.HandsFreeEnabled),
+		HandsFree:       ui.NewSignal(false), // Disabled until M2.5 continuous capture wiring (Audit P1-3 Option A).
 		OutputRoute:     ui.NewSignal(route),
 		ToggleMaxSecs:   ui.NewSignal(strconv.Itoa(cfg.Audio.MaxTogglePTTDurationSec)),
 		ProtectTerminal: ui.NewSignal(cfg.Privacy.ProtectTerminals),
@@ -87,6 +92,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		HardCostUSD:     ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.HardCostLimitUSD)),
 		ReduceMotion:    ui.NewSignal(cfg.UI.ReduceMotion),
 		FeedbackText:    ui.NewSignal(""),
+		Saving:          ui.NewSignal(false),
 		baseCfg:         cfg,
 	}
 }
@@ -117,7 +123,7 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 	shareCopy := clean.Share
 	st.ShareConfig.Set(&shareCopy)
 	st.MicEnabled.Set(clean.Audio.MicEnabled)
-	st.HandsFree.Set(clean.Audio.HandsFreeEnabled)
+	st.HandsFree.Set(false)
 	route := string(clean.Audio.OutputRoute)
 	if route == "" {
 		route = string(config.AudioRouteUnknown)
@@ -130,6 +136,9 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 	st.HardCostUSD.Set(fmt.Sprintf("%.2f", clean.Budget.HardCostLimitUSD))
 	st.ReduceMotion.Set(clean.UI.ReduceMotion)
 	st.FeedbackText.Set("")
+	// Codex P2-7: Never clear Saving while an async OnSaveConfig is still in flight; bump syncGen
+	// so any older in-flight completion will not clobber freshly synced edits.
+	st.syncGen.Add(1)
 }
 
 func (st *SettingsState) currentDisplays() []DisplayChoice {
@@ -174,64 +183,72 @@ func (st *SettingsState) ToggleDisplay(displayID string, selected bool) config.S
 
 // SaveAPIKeyFromDraft copies the write-only KeyDraft into a temporary []byte, invokes OnSaveKey,
 // zeroes the []byte buffer, and immediately clears KeyDraft Signal on the UI thread.
-// Note: Go strings are immutable; historical keystroke strings become eligible for GC once
-// KeyDraft.Set("") drops the Signal reference.
 func (st *SettingsState) SaveAPIKeyFromDraft() error {
+	c := copyFor(st.Lang.Get())
 	sk := st.ActiveSecretKey()
 	raw := []byte(strings.TrimSpace(st.KeyDraft.Get()))
 	// Always clear Signal reference immediately even on validation/store failure.
 	st.KeyDraft.Set("")
 	defer config.ZeroBytes(raw)
 
-	if sk == "" {
-		return nil
-	}
-	if len(raw) == 0 {
+	if sk == "" || len(raw) == 0 {
+		st.FeedbackText.Set(c.SettingsKeyEmpty)
 		return nil
 	}
 	if st.OnSaveKey != nil {
 		if err := st.OnSaveKey(sk, raw); err != nil {
-			st.FeedbackText.Set(err.Error())
+			st.FeedbackText.Set(localizedSettingsError(st.Lang.Get(), err))
 			return err
 		}
 	}
 	st.KeyConfigured.Set(true)
-	st.FeedbackText.Set(copyFor(st.Lang.Get()).SettingsKeySaved)
+	st.FeedbackText.Set(c.SettingsKeySaved)
 	return nil
 }
 
 // BuildConfig constructs a validated config.Config snapshot from current UI Signals.
-// Always ensures Share.AuthorizedDisplayIDs is non-nil when displays were edited via UI.
+// Rejects malformed numeric strings explicitly instead of silently preserving stale values (Audit P1-3).
 func (st *SettingsState) BuildConfig() (config.Config, error) {
+	c := copyFor(st.Lang.Get())
 	cfg := st.baseCfg.Clone()
 	cfg.Provider.Active = config.ProviderID(strings.TrimSpace(st.Provider.Get()))
 	cfg.Provider.QwenRegion = config.QwenRegion(strings.TrimSpace(st.QwenRegion.Get()))
 	cfg.Provider.WorkspaceID = strings.TrimSpace(st.WorkspaceID.Get())
 
 	share := st.currentShareConfig()
-	// Preserve ShareFollowActive(nil) only when user did not touch display checkboxes; otherwise never emit JSON null (Pi P2-7).
 	if share.AuthorizedDisplayIDs == nil && (st.displaysEdited || share.DefaultShareMode != domain.ShareFollowActive) {
 		share.AuthorizedDisplayIDs = []string{}
 	}
 	cfg.Share = share
 
 	cfg.Audio.MicEnabled = st.MicEnabled.Get()
-	cfg.Audio.HandsFreeEnabled = st.HandsFree.Get()
+	cfg.Audio.HandsFreeEnabled = false // Option A: disabled in M1/M2 until continuous capture stream lands in M2.5.
 	cfg.Audio.OutputRoute = config.AudioOutputRoute(strings.TrimSpace(st.OutputRoute.Get()))
-	if secs, err := strconv.Atoi(strings.TrimSpace(st.ToggleMaxSecs.Get())); err == nil {
-		cfg.Audio.MaxTogglePTTDurationSec = secs
+
+	secs, err := strconv.Atoi(strings.TrimSpace(st.ToggleMaxSecs.Get()))
+	if err != nil {
+		return config.Config{}, errors.New(c.SettingsInvalidNum)
 	}
+	cfg.Audio.MaxTogglePTTDurationSec = secs
 
 	cfg.Privacy.ProtectTerminals = st.ProtectTerminal.Get()
-	if mins, err := strconv.Atoi(strings.TrimSpace(st.MaxSessionMin.Get())); err == nil {
-		cfg.Budget.MaxSessionMinutes = mins
+	mins, err := strconv.Atoi(strings.TrimSpace(st.MaxSessionMin.Get()))
+	if err != nil {
+		return config.Config{}, errors.New(c.SettingsInvalidNum)
 	}
-	if soft, err := strconv.ParseFloat(strings.TrimSpace(st.SoftCostUSD.Get()), 64); err == nil {
-		cfg.Budget.SoftCostWarningUSD = soft
+	cfg.Budget.MaxSessionMinutes = mins
+
+	soft, err := strconv.ParseFloat(strings.TrimSpace(st.SoftCostUSD.Get()), 64)
+	if err != nil {
+		return config.Config{}, errors.New(c.SettingsInvalidNum)
 	}
-	if hard, err := strconv.ParseFloat(strings.TrimSpace(st.HardCostUSD.Get()), 64); err == nil {
-		cfg.Budget.HardCostLimitUSD = hard
+	cfg.Budget.SoftCostWarningUSD = soft
+
+	hard, err := strconv.ParseFloat(strings.TrimSpace(st.HardCostUSD.Get()), 64)
+	if err != nil {
+		return config.Config{}, errors.New(c.SettingsInvalidNum)
 	}
+	cfg.Budget.HardCostLimitUSD = hard
 
 	cfg.UI.Language = string(st.Lang.Get())
 	cfg.UI.ReduceMotion = st.ReduceMotion.Get()
@@ -239,6 +256,47 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 		return config.Config{}, err
 	}
 	return cfg, nil
+}
+
+func localizedSettingsError(lang Language, err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ToLower(err.Error())
+	if lang == LangEN {
+		switch {
+		case strings.Contains(msg, "workspace_id"):
+			return "Invalid Qwen3.8 Workspace ID (use a single DNS label or leave empty)."
+		case strings.Contains(msg, "qwen region"):
+			return "Selected Qwen region is unsupported for the active model."
+		case strings.Contains(msg, "max_toggle_ptt"):
+			return "Toggle-PTT max seconds must be between 5 and 120."
+		case strings.Contains(msg, "max_session_minutes"):
+			return "Max session minutes must be between 1 and 480."
+		case strings.Contains(msg, "soft_cost"):
+			return "Soft cost warning cannot exceed hard cost limit."
+		case strings.Contains(msg, "secret store") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential"):
+			return "OS credential store unavailable or locked — unlock Keychain / Credential Manager and retry."
+		default:
+			return err.Error()
+		}
+	}
+	switch {
+	case strings.Contains(msg, "workspace_id"):
+		return "Workspace ID 格式无效（请填写单段 DNS 标签，或留空使用默认公共节点）。"
+	case strings.Contains(msg, "qwen region"):
+		return "当前所选 Qwen 区域不支持该实时模型（qwen3.8 请选 cn 或 intl）。"
+	case strings.Contains(msg, "max_toggle_ptt"):
+		return "切换录音时长上限必须在 5 到 120 秒之间。"
+	case strings.Contains(msg, "max_session_minutes"):
+		return "最长会话时长必须在 1 到 480 分钟之间。"
+	case strings.Contains(msg, "soft_cost"):
+		return "费用提醒阈值不能高于硬上限。"
+	case strings.Contains(msg, "secret store") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential"):
+		return "系统凭据库不可用或已锁定，请解锁钥匙串 / 凭据管理器后重试。"
+	default:
+		return err.Error()
+	}
 }
 
 // SettingsWindowOptions builds the native Settings window. Caller MUST also apply
@@ -283,13 +341,16 @@ var (
 
 // RenderSettings builds the 100% Native Signals UI Settings panel.
 func RenderSettings(state *SettingsState) {
-	ui.Current().SetTheme(ui.DarkTheme())
+	ctx := ui.Current()
+	ctx.SetTheme(ui.DarkTheme())
 	if state.OnContext != nil {
-		state.OnContext(ui.Current())
+		state.OnContext(ctx)
 	}
 
-	// Refresh KeyConfigured whenever the selected Provider changes (Pi P2-5).
+	// Refresh KeyConfigured and clear stale draft/feedback whenever selected Provider changes (Pi P2-5, Audit P2-2).
 	ui.Watch(state.Provider.Get, func(_, _ string) {
+		state.KeyDraft.Set("")
+		state.FeedbackText.Set("")
 		if state.OnProviderChanged != nil {
 			state.KeyConfigured.Set(state.OnProviderChanged(state.ActiveSecretKey()))
 		}
@@ -303,7 +364,7 @@ func RenderSettings(state *SettingsState) {
 				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsProvider }).Style(settingsLabel)
 				ui.Select(state.Provider, []string{string(config.ProviderMock), string(config.ProviderQwen), string(config.ProviderGemini)})
 				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsQwenRegion }).Style(settingsLabel)
-				ui.Select(state.QwenRegion, []string{string(config.QwenRegionCN), string(config.QwenRegionIntl)})
+				ui.Select(state.QwenRegion, []string{string(config.QwenRegionCN), string(config.QwenRegionIntl), string(config.QwenRegionUS)})
 			})
 
 			ui.Row().Style(settingsRow).Children(func() {
@@ -320,9 +381,14 @@ func RenderSettings(state *SettingsState) {
 				})
 				ui.Button(func() string { return copyFor(state.Lang.Get()).SettingsClearKey }).OnClick(func() {
 					state.KeyDraft.Set("")
-					if sk := state.ActiveSecretKey(); sk != "" && state.OnClearKey != nil {
+					sk := state.ActiveSecretKey()
+					if sk == "" {
+						state.FeedbackText.Set(copyFor(state.Lang.Get()).SettingsKeyEmpty)
+						return
+					}
+					if state.OnClearKey != nil {
 						if err := state.OnClearKey(sk); err != nil {
-							state.FeedbackText.Set(err.Error())
+							state.FeedbackText.Set(localizedSettingsError(state.Lang.Get(), err))
 						} else {
 							state.KeyConfigured.Set(false)
 							state.FeedbackText.Set(copyFor(state.Lang.Get()).SettingsKeyNotSet)
@@ -340,37 +406,52 @@ func RenderSettings(state *SettingsState) {
 			}).Style(settingsHint)
 
 			// Section 2: Authorized Displays (Explicit Opt-In)
+			// Only rebuild checkbox tree when physical display list changes (not on every toggle; Audit P2-2).
 			ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsDisplaysSec }).Style(settingsHeading)
 			ui.Dynamic(func() {
 				choices := state.currentDisplays()
-				share := state.currentShareConfig()
 				if len(choices) == 0 {
 					ui.Text(copyFor(state.Lang.Get()).SettingsNoDisplays).Style(settingsHint)
 					return
 				}
-				selectedSet := make(map[string]bool, len(choices))
-				if share.DefaultShareMode == domain.ShareFollowActive && share.AuthorizedDisplayIDs == nil {
-					for _, ch := range choices {
-						selectedSet[ch.ID] = true
-					}
-				} else {
-					for _, id := range share.AuthorizedDisplayIDs {
-						selectedSet[id] = true
-					}
-				}
 				for _, ch := range choices {
 					choice := ch
-					checked := ui.NewSignal(selectedSet[choice.ID])
+					isSelected := func(share config.ShareConfig) bool {
+						if share.DefaultShareMode == domain.ShareFollowActive && share.AuthorizedDisplayIDs == nil {
+							return true
+						}
+						for _, id := range share.AuthorizedDisplayIDs {
+							if id == choice.ID {
+								return true
+							}
+						}
+						return false
+					}
+					checked := ui.NewSignal(isSelected(state.currentShareConfig()))
 					label := choice.Label
 					if label == "" {
 						label = choice.ID
 					}
-					// Use idiomatic ui.Watch on checked Signal instead of overwriting CheckboxBase's internal OnClick (Pi review!).
-					// Skip the synchronous initial mount invocation so ToggleDisplay never writes ShareConfig during Dynamic mount.
+					var syncingFromShare bool
+					ui.Watch(state.ShareConfig.Get, func(nextPtr, _ *config.ShareConfig) {
+						var sh config.ShareConfig
+						if nextPtr != nil {
+							sh = *nextPtr
+						}
+						want := isSelected(sh)
+						if checked.Get() != want {
+							syncingFromShare = true
+							checked.Set(want)
+							syncingFromShare = false
+						}
+					})
 					initialized := false
 					ui.Watch(checked.Get, func(v, _ bool) {
 						if !initialized {
 							initialized = true
+							return
+						}
+						if syncingFromShare {
 							return
 						}
 						state.ToggleDisplay(choice.ID, v)
@@ -379,15 +460,19 @@ func RenderSettings(state *SettingsState) {
 				}
 			})
 
-			// Section 3: Audio & Hands-Free EchoGate
+			// Section 3: Audio & Voice Input (split into two non-overflowing rows; Audit P1-10)
 			ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsAudioSec }).Style(settingsHeading)
 			ui.Dynamic(func() { ui.Switch(state.MicEnabled, copyFor(state.Lang.Get()).SettingsMicEnable) })
-			ui.Dynamic(func() { ui.Switch(state.HandsFree, copyFor(state.Lang.Get()).SettingsHandsFree) })
+			ui.Dynamic(func() { ui.Switch(state.HandsFree, copyFor(state.Lang.Get()).SettingsHandsFree).Disabled(true) })
 			ui.Row().Style(settingsRow).Children(func() {
 				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsOutputRoute }).Style(settingsLabel)
 				ui.Select(state.OutputRoute, []string{string(config.AudioRouteUnknown), string(config.AudioRouteSpeaker), string(config.AudioRouteHeadphones)})
+				ui.Spacer()
+			})
+			ui.Row().Style(settingsRow).Children(func() {
 				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsToggleMaxSec }).Style(settingsLabel)
-				ui.TextInput(state.ToggleMaxSecs).Style(s.Of(s.Width(68)))
+				ui.TextInput(state.ToggleMaxSecs).Style(s.Of(s.Width(76)))
+				ui.Spacer()
 			})
 
 			// Section 4: Privacy Floors & Budget Guardrails
@@ -397,16 +482,16 @@ func RenderSettings(state *SettingsState) {
 
 			ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsBudgetSec }).Style(settingsHeading)
 			ui.Row().Style(settingsRow).Children(func() {
-				ui.Text("Min").Style(settingsLabel)
-				ui.TextInput(state.MaxSessionMin).Style(s.Of(s.Width(60)))
-				ui.Text("Soft $").Style(settingsLabel)
+				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsBudgetMin }).Style(settingsLabel)
+				ui.TextInput(state.MaxSessionMin).Style(s.Of(s.Width(64)))
+				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsBudgetSoft }).Style(settingsLabel)
 				ui.TextInput(state.SoftCostUSD).Style(s.Of(s.Width(72)))
-				ui.Text("Hard $").Style(settingsLabel)
+				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsBudgetHard }).Style(settingsLabel)
 				ui.TextInput(state.HardCostUSD).Style(s.Of(s.Width(72)))
 			})
 			ui.Dynamic(func() { ui.Switch(state.ReduceMotion, copyFor(state.Lang.Get()).SettingsReduceMotion) })
 
-			ui.Text(state.FeedbackText).Style(settingsHint)
+			ui.Text(state.FeedbackText).Style(onbStatusInfo)
 
 			ui.Row().Style(settingsRow).Children(func() {
 				ui.Spacer()
@@ -416,20 +501,53 @@ func RenderSettings(state *SettingsState) {
 						state.OnClose()
 					}
 				})
-				ui.PrimaryButton(func() string { return copyFor(state.Lang.Get()).SettingsSaveBtn }).OnClick(func() {
-					cfg, err := state.BuildConfig()
-					if err != nil {
-						state.FeedbackText.Set(err.Error())
-						return
-					}
-					if state.OnSaveConfig != nil {
-						if err := state.OnSaveConfig(cfg); err != nil {
-							state.FeedbackText.Set(err.Error())
+				ui.PrimaryButton(func() string { return copyFor(state.Lang.Get()).SettingsSaveBtn }).Disabled(func() bool {
+					return state.Saving != nil && state.Saving.Get()
+				}).OnClick(func() {
+					// Auto-save any typed API key draft so users who click "Save Settings" directly never lose it (Audit P1-3).
+					if strings.TrimSpace(state.KeyDraft.Get()) != "" && state.ActiveSecretKey() != "" {
+						if err := state.SaveAPIKeyFromDraft(); err != nil {
 							return
 						}
 					}
+					cfg, err := state.BuildConfig()
+					if err != nil {
+						state.FeedbackText.Set(localizedSettingsError(state.Lang.Get(), err))
+						return
+					}
+					if state.OnSaveConfig != nil {
+						if state.Saving != nil {
+							state.Saving.Set(true)
+						}
+						mySaveGen := state.saveGen.Add(1)
+						mySyncGen := state.syncGen.Load()
+						go func(nextCfg config.Config, sGen, yGen uint64) {
+							saveErr := state.OnSaveConfig(nextCfg)
+							ctx.Post(func() {
+								if state.saveGen.Load() == sGen && state.Saving != nil {
+									state.Saving.Set(false)
+								}
+								// If window was re-synced or a newer save started, do not overwrite newer baseCfg/feedback.
+								if state.saveGen.Load() != sGen || state.syncGen.Load() != yGen {
+									return
+								}
+								if saveErr != nil {
+									state.FeedbackText.Set(localizedSettingsError(state.Lang.Get(), saveErr))
+									return
+								}
+								state.baseCfg = nextCfg.Clone()
+								c := copyFor(state.Lang.Get())
+								if nextCfg.Provider.Active != config.ProviderMock && len(nextCfg.Share.AuthorizedDisplayIDs) == 0 && nextCfg.Share.DefaultShareMode != domain.ShareFollowActive {
+									state.FeedbackText.Set(c.SettingsNoDisplayWarn)
+								} else {
+									state.FeedbackText.Set(c.SettingsSavedOK)
+								}
+							})
+						}(cfg, mySaveGen, mySyncGen)
+						return
+					}
 					state.baseCfg = cfg.Clone()
-					state.FeedbackText.Set("OK")
+					state.FeedbackText.Set(copyFor(state.Lang.Get()).SettingsSavedOK)
 				})
 			})
 		})

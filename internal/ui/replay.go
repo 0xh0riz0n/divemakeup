@@ -110,6 +110,7 @@ type ReplayUIState struct {
 	ExclusionBanner *ui.Signal[string]
 
 	Store                *ReplayStore
+	IsSharingActive      func() bool // Optional: when explicitly false, live capture is inactive so Replay doesn't emit spurious pause banners.
 	ExclusionVerifier    func() bool
 	OnSuspendSharing     func(reason string) bool // Returns true ONLY when screen sharing is confirmed suspended.
 	OnProjectAnnotations func(cmds []dsl.AnnotationCommand)
@@ -126,11 +127,12 @@ func NewReplayUIState(langSig *ui.Signal[Language], store *ReplayStore) *ReplayU
 	if store == nil {
 		store = NewReplayStore()
 	}
+	c := copyFor(langSig.Get())
 	return &ReplayUIState{
 		Lang:            langSig,
-		TaskHeader:      ui.NewSignal("Dive Makeup Replay"),
+		TaskHeader:      ui.NewSignal(c.ReplayTitle),
 		StepCounter:     ui.NewSignal("0 / 0"),
-		StepDetail:      ui.NewSignal("No steps loaded"),
+		StepDetail:      ui.NewSignal(c.ReplayNoSteps),
 		ExclusionBanner: ui.NewSignal(""),
 		Store:           store,
 	}
@@ -138,15 +140,19 @@ func NewReplayUIState(langSig *ui.Signal[Language], store *ReplayStore) *ReplayU
 
 // EnforceCaptureExclusion verifies capture-side self-exclusion before revealing Replay content
 // (AGENTS.md §2.4 & Codex P1-5 / P2-5: NEVER rely solely on SetContentProtection(true) on macOS).
-// Returns true ONLY when capture exclusion is verified OR OnSuspendSharing explicitly confirms
-// screen sharing has been suspended fail-closed.
+// Returns true ONLY when live sharing is inactive, capture exclusion is verified, OR
+// OnSuspendSharing explicitly confirms screen sharing has been suspended fail-closed.
 func (st *ReplayUIState) EnforceCaptureExclusion() bool {
+	if st.IsSharingActive != nil && !st.IsSharingActive() {
+		st.ExclusionBanner.Set("")
+		return true
+	}
 	if st.ExclusionVerifier != nil && st.ExclusionVerifier() {
 		st.ExclusionBanner.Set("")
 		return true
 	}
 	const reason = "replay capture-side exclusion unverified; screen sharing suspended fail-closed"
-	st.ExclusionBanner.Set("Capture exclusion unverified — screen sharing paused")
+	st.ExclusionBanner.Set(copyFor(st.Lang.Get()).ReplayExclusionWarn)
 	if st.OnSuspendSharing != nil && st.OnSuspendSharing(reason) {
 		return true
 	}
@@ -157,10 +163,11 @@ func (st *ReplayUIState) EnforceCaptureExclusion() bool {
 // read-only annotations onto the OverlayManager ONLY when capture exclusion or sharing suspension
 // is confirmed (fail-closed; Codex P2-5 & P1-25). Returns true ONLY when Replay is safe to display.
 func (st *ReplayUIState) RefreshFromStore() bool {
+	c := copyFor(st.Lang.Get())
 	if !st.EnforceCaptureExclusion() {
-		st.TaskHeader.Set("Dive Makeup Replay (Hidden)")
+		st.TaskHeader.Set(c.ReplayHiddenTitle)
 		st.StepCounter.Set("0 / 0")
-		st.StepDetail.Set("Replay hidden: capture exclusion unverified and sharing suspension unconfirmed")
+		st.StepDetail.Set(c.ReplayHiddenDetail)
 		if st.OnClearOverlay != nil {
 			st.OnClearOverlay()
 		}
@@ -169,18 +176,18 @@ func (st *ReplayUIState) RefreshFromStore() bool {
 	step, idx, total, ok := st.Store.Current()
 	if !ok {
 		st.StepCounter.Set("0 / 0")
-		st.StepDetail.Set("No steps loaded")
+		st.StepDetail.Set(c.ReplayNoSteps)
 		if st.OnClearOverlay != nil {
 			st.OnClearOverlay()
 		}
 		return true
 	}
-	st.StepCounter.Set(fmt.Sprintf("Step %d / %d", idx+1, total))
-	verStr := "unverified"
+	st.StepCounter.Set(fmt.Sprintf("%d / %d", idx+1, total))
+	verStr := c.ReplayUnverified
 	if step.Verified {
-		verStr = "verified"
+		verStr = c.ReplayVerified
 	}
-	st.StepDetail.Set(fmt.Sprintf("#%d [%s] %s — outcome=%s (%s, %.1f ms)",
+	st.StepDetail.Set(fmt.Sprintf("#%d [%s] %s — %s (%s, %.1f ms)",
 		step.Seq, step.ActionKind, step.Summary, step.Outcome, verStr, step.LatencyMS))
 	if st.OnProjectAnnotations != nil {
 		st.OnProjectAnnotations(step.Annotations)
@@ -191,8 +198,9 @@ func (st *ReplayUIState) RefreshFromStore() bool {
 // ReplayWindowOptions builds options for the 100% Native GPU Replay timeline window (zero WebView).
 // Caller MUST also call win.SetContentProtection(true) AND pair with capture-side exclusion verification (Codex P1-5).
 func ReplayWindowOptions(state *ReplayUIState) mygo.WindowOptions {
+	title := copyFor(state.Lang.Get()).ReplayTitle
 	return mygo.WindowOptions{
-		Title:       "Dive Makeup Replay",
+		Title:       title,
 		Width:       560,
 		Height:      260,
 		Hidden:      true,
@@ -217,7 +225,7 @@ var (
 	replayRow    = s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))
 )
 
-// RenderReplay renders the 100% Native MyGo Signals Replay timeline panel.
+// RenderReplay renders the 100% Native MyGo Signals Replay timeline panel with full bilingual localization.
 func RenderReplay(state *ReplayUIState) {
 	ctx := ui.Current()
 	ctx.SetTheme(ui.DarkTheme())
@@ -234,20 +242,20 @@ func RenderReplay(state *ReplayUIState) {
 		ui.Text(state.ExclusionBanner).Style(replayWarn)
 		ui.Spacer()
 		ui.Row().Style(replayRow).Children(func() {
-			ui.Button("Prev").OnClick(func() {
+			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).OnClick(func() {
 				state.Store.Prev()
 				state.RefreshFromStore()
 			})
-			ui.Button("Next").OnClick(func() {
+			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayNext }).OnClick(func() {
 				state.Store.Next()
 				state.RefreshFromStore()
 			})
-			ui.Button("Reset").OnClick(func() {
+			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayReset }).OnClick(func() {
 				state.Store.Reset()
 				state.RefreshFromStore()
 			})
 			ui.Spacer()
-			ui.Button("Close").OnClick(func() {
+			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayClose }).OnClick(func() {
 				if state.OnClearOverlay != nil {
 					state.OnClearOverlay()
 				}

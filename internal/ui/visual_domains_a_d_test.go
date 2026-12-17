@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -621,6 +622,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		{ID: "disp-ext", Label: "External 4K 3840x2160", Primary: false},
 	}
 	st := NewSettingsState(lang, defCfg, false, displays)
+	var savedMu sync.Mutex
 	var savedCfgs []config.Config
 	st.OnSaveKey = func(k config.SecretKey, raw []byte) error {
 		return secrets.Set(k, raw)
@@ -636,7 +638,9 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		if err := c.Validate(); err != nil {
 			return err
 		}
+		savedMu.Lock()
 		savedCfgs = append(savedCfgs, c.Clone())
+		savedMu.Unlock()
 		return nil
 	}
 
@@ -792,12 +796,27 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).SettingsSaveBtn); err != nil {
 		t.Fatalf("TC-D07 click Save: %v", err)
 	}
+	waitEnd := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitEnd) {
+		tt.Frame()
+		savedMu.Lock()
+		n := len(savedCfgs)
+		savedMu.Unlock()
+		if n > 0 && !st.Saving.Get() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	imgD07 := rasterizeFrame(t, tt, 580, 700)
+	savedMu.Lock()
 	if len(savedCfgs) == 0 {
+		savedMu.Unlock()
 		t.Fatal("TC-D07: expected saved config callback")
 	}
 	last := savedCfgs[len(savedCfgs)-1]
-	if !last.Audio.MicEnabled || !last.Audio.HandsFreeEnabled || !last.UI.ReduceMotion || last.Privacy.ProtectTerminals {
+	savedMu.Unlock()
+	// Option A (M2.5): HandsFreeEnabled is honestly disabled in Settings until M2.5 so it MUST stay false on save.
+	if !last.Audio.MicEnabled || last.Audio.HandsFreeEnabled || !last.UI.ReduceMotion || last.Privacy.ProtectTerminals {
 		t.Fatalf("TC-D07: saved config mismatch: %+v", last)
 	}
 	sD07 := saveVisualPNG(t, "D07_settings_switches_saved.png", imgD07, "Settings Audio/Privacy/ReduceMotion Switches Saved", true)
@@ -805,7 +824,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		CaseID: "TC-D07", Domain: "D", Title: "Settings 音频/路由/终端保护/ReduceMotion 保存",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged,
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"MicEnabled=true, HandsFree=true, ReduceMotion=true, ProtectTerminals=false persisted"},
+		Assertions:  []string{"MicEnabled=true, HandsFree=false (M2.5 disabled), ReduceMotion=true, ProtectTerminals=false persisted"},
 		Screenshots: []visualScreenshotMeta{sD07},
 	})
 

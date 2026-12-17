@@ -33,13 +33,15 @@ const (
 	// (Windows) with zero Input Monitoring or Accessibility TCC prompts.
 	DefaultTogglePTTHotkey = "CmdOrCtrl+Shift+Space"
 	// DefaultEmergencyStopHotkey immediately ends the active session and clears overlays/audio.
-	DefaultEmergencyStopHotkey = "CmdOrCtrl+Shift+Escape"
+	// Uses CmdOrCtrl+Alt+Shift+E so Windows never collides with Task Manager (Ctrl+Shift+Esc) (Audit P1-7).
+	DefaultEmergencyStopHotkey = "CmdOrCtrl+Alt+Shift+E"
 	maxMicBufferedFrames       = 6000 // ~120s @ 20ms safety ceiling
 )
 
 // DesktopAppOptions configures the M1 read-only Tutor desktop application.
 type DesktopAppOptions struct {
 	Lang                      Language
+	LangExplicit              bool // True when -lang was explicitly passed on CLI; otherwise config.json UI.Language wins (Audit P1-10).
 	ConfigPath                string
 	AfterTCCRestart           bool
 	ProviderOverride          string // Ephemeral CLI override (mock/qwen/gemini); NEVER written to config.json.
@@ -74,18 +76,40 @@ func (mygoPermissionAdapter) CheckAll() (control.PermissionSnapshot, error) {
 type mygoMicAdapter struct {
 	mu           sync.Mutex
 	capturer     *mygoadapter.MicCapturer
+	onError      func(error)
 	curSessionID string
 	buf          []tutor.AudioFrame
 	capExceeded  bool
 	closed       bool
 	stopCh       chan struct{}
+	flushCh      chan chan struct{}
 	drainWg      sync.WaitGroup
 }
 
-func newMyGoMicAdapter() *mygoMicAdapter {
+func newMyGoMicAdapter(onError func(error)) *mygoMicAdapter {
 	return &mygoMicAdapter{
-		stopCh: make(chan struct{}),
+		onError: onError,
+		stopCh:  make(chan struct{}),
+		flushCh: make(chan chan struct{}),
 	}
+}
+
+func (a *mygoMicAdapter) appendFrameLocked(capHandle *mygoadapter.MicCapturer, fr mygoadapter.MicFrame) {
+	if a.curSessionID == "" || a.capExceeded {
+		return
+	}
+	if len(a.buf) >= maxMicBufferedFrames {
+		// Fail closed on buffer cap: abort capture and drop buffered audio (never silently truncate; Pi P2-9).
+		a.capExceeded = true
+		a.buf = nil
+		capHandle.Abort()
+		return
+	}
+	a.buf = append(a.buf, tutor.AudioFrame{
+		SessionID: a.curSessionID,
+		Epoch:     fr.Epoch,
+		PCM16:     fr.PCM16,
+	})
 }
 
 func (a *mygoMicAdapter) ensureOpenedLocked() error {
@@ -98,6 +122,7 @@ func (a *mygoMicAdapter) ensureOpenedLocked() error {
 	capHandle, err := mygoadapter.NewMicCapturer(mygoadapter.MicOptions{
 		SampleRate: mygoadapter.DefaultMicSampleRate,
 		HighPass:   true,
+		OnError:    a.onError,
 	})
 	if err != nil {
 		return err
@@ -106,32 +131,35 @@ func (a *mygoMicAdapter) ensureOpenedLocked() error {
 	a.drainWg.Add(1)
 	go func() {
 		defer a.drainWg.Done()
+		// Codex P2-6: Single exclusive consumer for capHandle.Frames() preserving strict FIFO order
+		// and synchronized flush barriers on StopAndCommit.
 		for {
 			select {
 			case <-a.stopCh:
 				return
+			case ack := <-a.flushCh:
+			drainAll:
+				for {
+					select {
+					case fr, ok := <-capHandle.Frames():
+						if !ok {
+							close(ack)
+							return
+						}
+						a.mu.Lock()
+						a.appendFrameLocked(capHandle, fr)
+						a.mu.Unlock()
+					default:
+						break drainAll
+					}
+				}
+				close(ack)
 			case fr, ok := <-capHandle.Frames():
 				if !ok {
 					return
 				}
 				a.mu.Lock()
-				if a.curSessionID == "" || a.capExceeded {
-					a.mu.Unlock()
-					continue
-				}
-				if len(a.buf) >= maxMicBufferedFrames {
-					// Fail closed on buffer cap: abort capture and drop buffered audio (never silently truncate; Pi P2-9).
-					a.capExceeded = true
-					a.buf = nil
-					capHandle.Abort()
-					a.mu.Unlock()
-					continue
-				}
-				a.buf = append(a.buf, tutor.AudioFrame{
-					SessionID: a.curSessionID,
-					Epoch:     fr.Epoch,
-					PCM16:     fr.PCM16,
-				})
+				a.appendFrameLocked(capHandle, fr)
 				a.mu.Unlock()
 			}
 		}
@@ -166,6 +194,19 @@ func (a *mygoMicAdapter) StopAndCommit() ([]tutor.AudioFrame, error) {
 	}
 
 	tail, err := capHandle.StopAndCommit()
+
+	// Synchronize with the single Frames() consumer so every already-emitted 20ms frame is
+	// appended in exact FIFO capture order BEFORE reading a.buf (Codex P2-6).
+	ack := make(chan struct{})
+	select {
+	case a.flushCh <- ack:
+		select {
+		case <-ack:
+		case <-a.stopCh:
+		}
+	case <-a.stopCh:
+	}
+
 	a.mu.Lock()
 	capHit := a.capExceeded
 	out := slices.Clone(a.buf)
@@ -236,6 +277,7 @@ type DesktopApp struct {
 	Settings       *SettingsState
 	Onboarding     *OnboardingUIState
 	Replay         *ReplayUIState
+	SandboxPreview *SandboxPreviewState
 	Dispatcher     *UIDispatcher
 	Core           *SessionCore
 	Parser         *dsl.StreamingCommandParser
@@ -253,10 +295,21 @@ type DesktopApp struct {
 	brokerClient   *uiclient.BrokerReadClient
 	replayLoadGen  atomic.Uint64
 
-	liveBarPTTToken atomic.Uint64
-	togglePTTToken  atomic.Uint64
-	guidedToScreen  atomic.Bool
-	smokeErr        atomic.Value
+	transcriptMu     sync.Mutex
+	transcriptTurnID string
+	transcriptBuf    strings.Builder
+
+	// Codex P1-2 & P1-3: Single mutex serializing async mic open/release/abort/global-toggle transitions.
+	pttStateMu     sync.Mutex
+	liveBarPTTSeq  uint64
+	liveBarOpening bool
+	liveBarToken   uint64
+	togglePTTSeq   uint64
+	toggleOpening  bool
+	toggleToken    uint64
+
+	guidedToScreen atomic.Bool
+	smokeErr       atomic.Value
 
 	stopOnce  sync.Once
 	unsub     func()
@@ -324,18 +377,25 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		playbackClock = sp.Clock()
 	}
 	// Lazy mic adapter: does NOT open audio hardware until first BeginPTT (Pi P2-4).
+	var appRef atomic.Pointer[DesktopApp]
 	var micHandle MicCaptureHandle
 	if !opts.SmokeExit {
-		micHandle = newMyGoMicAdapter()
+		micHandle = newMyGoMicAdapter(func(err error) {
+			if a := appRef.Load(); a != nil && a.Core != nil {
+				a.Core.HandleMicHardwareError(err)
+			}
+		})
 	}
 
 	ovMgr := NewOverlayManager(initialEpoch, opts.EnableSelfPollutionMarker)
-	ov, _ := ovMgr.BindDisplay(
-		tutor.SandboxFlyerDisplayID,
-		domain.Size{Width: tutor.SandboxFlyerWidth, Height: tutor.SandboxFlyerHeight},
-		domain.Point{},
-		1,
-	)
+	// Codex P2-8: Pre-bind ALL 3 canonical sandboxes at startup so SandboxPreview subscribes cleanly on mount.
+	var ov *OverlayStore
+	for _, sb := range tutor.AllSandboxes() {
+		st, _ := ovMgr.BindDisplay(sb.DisplayID, sb.LogicalSize, domain.Point{}, 0)
+		if sb.DisplayID == tutor.SandboxFlyerDisplayID {
+			ov = st
+		}
+	}
 
 	sharedLang := mygoui.NewSignal(opts.Lang)
 	lb := NewLiveBarStateWithLang(sharedLang, initialEpoch)
@@ -356,6 +416,7 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		done:             make(chan struct{}),
 		closeDone:        make(chan struct{}),
 	}
+	appRef.Store(app)
 
 	core := NewSessionCore(SessionCoreOptions{
 		ConfigStore:     cfgStore,
@@ -385,32 +446,81 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 				})
 			},
 			OnPhaseChanged: func(phase control.SessionPhase, ep uint64) {
+				if phase == control.SessionPhaseStopped || phase == control.SessionPhaseStoppedForSafety {
+					app.transcriptMu.Lock()
+					app.transcriptTurnID = ""
+					app.transcriptBuf.Reset()
+					app.transcriptMu.Unlock()
+				}
 				app.Dispatcher.Post(WindowRoleLiveBar, func() {
 					if ep > app.LiveBar.Epoch.Get() {
 						app.LiveBar.Epoch.Set(ep)
 					}
+					if phase == control.SessionPhaseStopped || phase == control.SessionPhaseStoppedForSafety {
+						app.LiveBar.SetTranscript("")
+					}
 					app.LiveBar.SetPhase(phase)
 				})
 			},
-			OnPTTChanged: func(active bool, _ PTTSource) {
-				app.Dispatcher.Post(WindowRoleLiveBar, func() {
-					if !active {
-						app.liveBarPTTToken.Store(0)
-						app.togglePTTToken.Store(0)
+			OnPTTChanged: func(active bool, src PTTSource) {
+				if !active {
+					app.pttStateMu.Lock()
+					switch src {
+					case PTTSourceLiveBar:
+						app.liveBarToken = 0
+					case PTTSourceGlobalToggle:
+						app.toggleToken = 0
+					default:
+						app.liveBarToken = 0
+						app.toggleToken = 0
 					}
+					app.pttStateMu.Unlock()
+				}
+				app.Dispatcher.Post(WindowRoleLiveBar, func() {
 					if app.LiveBar.Listening.Get() != active {
 						app.LiveBar.Listening.Set(active)
 					}
 				})
 			},
-			OnTranscriptDone: func(ep uint64, turnID, _ string) {
+			OnTranscriptDelta: func(_ uint64, turnID, delta string) {
+				if delta == "" {
+					return
+				}
+				app.transcriptMu.Lock()
+				if app.transcriptTurnID != turnID {
+					app.transcriptTurnID = turnID
+					app.transcriptBuf.Reset()
+				}
+				app.transcriptBuf.WriteString(delta)
+				cur := app.transcriptBuf.String()
+				app.transcriptMu.Unlock()
+				app.Dispatcher.Post(WindowRoleLiveBar, func() {
+					app.LiveBar.SetTranscript(cur)
+				})
+			},
+			OnTranscriptDone: func(ep uint64, turnID, full string) {
 				app.Logger.Info("tutor turn transcript done", "epoch", ep, "turn", turnID)
+				if strings.TrimSpace(full) != "" {
+					app.transcriptMu.Lock()
+					app.transcriptTurnID = turnID
+					app.transcriptBuf.Reset()
+					app.transcriptBuf.WriteString(full)
+					app.transcriptMu.Unlock()
+					app.Dispatcher.Post(WindowRoleLiveBar, func() {
+						app.LiveBar.SetTranscript(full)
+					})
+				}
 			},
 			OnSandboxVerified: func(res tutor.SandboxResult) {
 				st := app.Core.OnboardingState()
 				app.Dispatcher.Post(WindowRoleOnboarding, func() {
 					if app.Onboarding != nil {
 						app.Onboarding.SetCompletedSandboxes(st.CompletedSandboxes)
+					}
+				})
+				app.Dispatcher.Post(WindowRoleSandbox, func() {
+					if app.SandboxPreview != nil && app.SandboxPreview.SandboxID.Get() == res.SandboxID && res.Passed {
+						app.SandboxPreview.PassedText.Set("✓ " + copyFor(app.SandboxPreview.Lang.Get()).OnbSandboxPassed)
 					}
 				})
 			},
@@ -420,6 +530,12 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 
 	// Apply ephemeral CLI overrides in memory ONLY (never overwriting user's config.json; Pi P1-4).
 	initCfg := core.Config()
+	// Honor persisted UI.Language from config.json unless CLI explicitly passed -lang (Audit P1-10).
+	if !opts.LangExplicit && !opts.SmokeExit && strings.TrimSpace(initCfg.UI.Language) != "" {
+		savedLang := NormalizeLanguage(initCfg.UI.Language)
+		sharedLang.Set(savedLang)
+		lb.StatusText.Set(lb.effectiveStatusText(savedLang, lb.Phase.Get()))
+	}
 	if opts.SmokeExit {
 		initCfg.Provider.Active = config.ProviderMock
 		initCfg.Share.DefaultShareMode = domain.ShareDisabled
@@ -454,7 +570,10 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	}
 	app.Settings = NewSettingsState(sharedLang, initCfg, keyConfigured, nil)
 	app.Onboarding = NewOnboardingUIState(sharedLang, core.OnboardingState(), perms)
+	app.Onboarding.ProviderReady.Set(initCfg.Provider.Active != config.ProviderMock && keyConfigured)
+	app.SandboxPreview = NewSandboxPreviewState(sharedLang, ovMgr)
 	app.Replay = NewReplayUIState(sharedLang, NewReplayStore())
+	app.Replay.IsSharingActive = core.IsLiveSharingActive
 	app.Replay.ExclusionVerifier = core.IsExclusionVerified
 	app.Replay.OnSuspendSharing = core.SuspendSharingForReplay
 	app.Replay.OnClearOverlay = func() {
@@ -474,9 +593,11 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 
 	// Wire per-window UI context registration into UIDispatcher.
 	lb.OnContext = func(ctx *mygoui.Context) { app.Dispatcher.RegisterContext(WindowRoleLiveBar, ctx) }
+	qi.OnContext = func(ctx *mygoui.Context) { app.Dispatcher.RegisterContext(WindowRoleQuickInput, ctx) }
 	app.Settings.OnContext = func(ctx *mygoui.Context) { app.Dispatcher.RegisterContext(WindowRoleSettings, ctx) }
 	app.Onboarding.OnContext = func(ctx *mygoui.Context) { app.Dispatcher.RegisterContext(WindowRoleOnboarding, ctx) }
 	app.Replay.OnContext = func(ctx *mygoui.Context) { app.Dispatcher.RegisterContext(WindowRoleReplay, ctx) }
+	app.SandboxPreview.OnContext = func(ctx *mygoui.Context) { app.Dispatcher.RegisterContext(WindowRoleSandbox, ctx) }
 
 	// Pre-start offline sandbox when requested, in SmokeExit, or when user config is still default ProviderMock.
 	if opts.SmokeExit || opts.SandboxID != "" || initCfg.Provider.Active == config.ProviderMock {
@@ -538,33 +659,118 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	}
 	lb.OnTogglePTT = func(listening bool) {
 		if listening {
-			tok, err := app.Core.BeginPTT(PTTSourceLiveBar)
-			if err != nil {
-				app.Dispatcher.Post(WindowRoleLiveBar, func() { lb.Listening.Set(false) })
-				return
+			// Audit P1-4 & Codex P1-2: Open microphone hardware off the UI main thread with atomic
+			// pttStateMu ownership so fast release/abort while opening NEVER leaks an open recording.
+			app.pttStateMu.Lock()
+			app.liveBarPTTSeq++
+			mySeq := app.liveBarPTTSeq
+			app.liveBarOpening = true
+			app.pttStateMu.Unlock()
+
+			go func(seq uint64) {
+				tok, err := app.Core.BeginPTT(PTTSourceLiveBar)
+				app.pttStateMu.Lock()
+				if err != nil {
+					if app.liveBarPTTSeq == seq {
+						app.liveBarOpening = false
+					}
+					app.pttStateMu.Unlock()
+					app.Dispatcher.Post(WindowRoleLiveBar, func() { lb.Listening.Set(false) })
+					return
+				}
+				if app.liveBarPTTSeq != seq || !app.liveBarOpening {
+					// User released or aborted before hardware finished opening: abort cleanly!
+					app.pttStateMu.Unlock()
+					app.Core.AbortPTT(PTTSourceLiveBar, tok, false)
+					return
+				}
+				app.liveBarOpening = false
+				app.liveBarToken = tok
+				app.pttStateMu.Unlock()
+			}(mySeq)
+			return
+		}
+
+		app.pttStateMu.Lock()
+		app.liveBarPTTSeq++
+		app.liveBarOpening = false
+		lbTok := app.liveBarToken
+		app.liveBarToken = 0
+		var gTok uint64
+		if lbTok == 0 {
+			// Audit P1-3: If Global Toggle is opening or active, clicking LiveBar PTT stops it cleanly.
+			if app.toggleOpening {
+				app.togglePTTSeq++
+				app.toggleOpening = false
 			}
-			app.liveBarPTTToken.Store(tok)
+			gTok = app.toggleToken
+			app.toggleToken = 0
+		}
+		app.pttStateMu.Unlock()
+
+		if lbTok != 0 {
+			go func(t uint64) {
+				_, _, _ = app.Core.CommitPTT(context.Background(), PTTSourceLiveBar, t)
+			}(lbTok)
 			return
 		}
-		tok := app.liveBarPTTToken.Swap(0)
-		if tok == 0 {
-			return
+		if gTok != 0 {
+			go func(t uint64) {
+				_, _, _ = app.Core.CommitPTT(context.Background(), PTTSourceGlobalToggle, t)
+			}(gTok)
 		}
-		go func(t uint64) {
-			_, _, _ = app.Core.CommitPTT(context.Background(), PTTSourceLiveBar, t)
-		}(tok)
 	}
 	lb.OnAbortPTT = func() {
-		tok := app.liveBarPTTToken.Swap(0)
-		app.Core.AbortPTT(PTTSourceLiveBar, tok, false)
+		app.pttStateMu.Lock()
+		app.liveBarPTTSeq++
+		app.liveBarOpening = false
+		lbTok := app.liveBarToken
+		app.liveBarToken = 0
+		app.togglePTTSeq++
+		app.toggleOpening = false
+		gTok := app.toggleToken
+		app.toggleToken = 0
+		app.pttStateMu.Unlock()
+
+		if lbTok != 0 {
+			app.Core.AbortPTT(PTTSourceLiveBar, lbTok, false)
+		}
+		if gTok != 0 {
+			app.Core.AbortPTT(PTTSourceGlobalToggle, gTok, false)
+		}
+	}
+
+	refreshOnboardingProviderReady := func() {
+		cfg := app.Core.Config()
+		ready := false
+		if cfg.Provider.Active != config.ProviderMock {
+			if sk := cfg.Provider.ActiveSecretKey(); sk != "" {
+				if has, err := app.Core.HasAPIKey(sk); err == nil && has {
+					ready = true
+				}
+			}
+		}
+		app.Dispatcher.Post(WindowRoleOnboarding, func() {
+			if app.Onboarding != nil {
+				app.Onboarding.ProviderReady.Set(ready)
+			}
+		})
 	}
 
 	// Wire Settings callbacks to SessionCore ReauthGate & write-only SecretStore.
 	app.Settings.OnSaveKey = func(key config.SecretKey, rawBytes []byte) error {
-		return app.Core.SaveAPIKey(key, rawBytes)
+		err := app.Core.SaveAPIKey(key, rawBytes)
+		if err == nil {
+			go refreshOnboardingProviderReady()
+		}
+		return err
 	}
 	app.Settings.OnClearKey = func(key config.SecretKey) error {
-		return app.Core.SaveAPIKey(key, nil)
+		err := app.Core.SaveAPIKey(key, nil)
+		if err == nil {
+			go refreshOnboardingProviderReady()
+		}
+		return err
 	}
 	app.Settings.OnProviderChanged = func(key config.SecretKey) bool {
 		if key == "" {
@@ -575,6 +781,9 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	}
 	app.Settings.OnSaveConfig = func(cfg config.Config) error {
 		_, _, err := app.Core.SaveConfig(cfg)
+		if err == nil {
+			go refreshOnboardingProviderReady()
+		}
 		return err
 	}
 
@@ -724,13 +933,56 @@ func (a *DesktopApp) propagateEmergencyStop(detail string) {
 		}
 		if !confirmed {
 			a.Dispatcher.Post(WindowRoleLiveBar, func() {
-				a.LiveBar.ExecStatusHint.Set("Emergency stop unconfirmed — verify broker process stopped")
+				a.LiveBar.ExecStatusHint.Set(copyFor(a.LiveBar.Lang.Get()).ExecErrEmergencyStop)
 			})
 		}
 	}()
 }
 
-func buildOfflineSandboxReplaySteps() (string, string, []ReplayStep) {
+// formatExecEnableError translates secret-free structured broker/launcher exit tokens into
+// actionable bilingual instructions for the user (Audit P0-9).
+func formatExecEnableError(lang Language, err error) string {
+	c := copyFor(lang)
+	if err == nil {
+		return c.ExecErrGeneric
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "macos_input_monitoring_required"):
+		return c.ExecErrInputMonitoring
+	case strings.Contains(msg, "macos_accessibility_required"):
+		return c.ExecErrAccessibility
+	case strings.Contains(msg, "os_execution_permission_required"):
+		return c.ExecErrOSPermissions
+	case strings.Contains(msg, "store_locked"):
+		return c.ExecErrStoreLocked
+	case strings.Contains(msg, "unsafe_db_path"):
+		return c.ExecErrUnsafeDBPath
+	default:
+		return c.ExecErrGeneric
+	}
+}
+
+// relaunchArgs preserves user flags compatible with BOTH dive-launcher and dive across macOS TCC relaunches,
+// intentionally omitting stale single-use launcher IPC tickets and dive-only debug flags (Audit P1-2).
+func (a *DesktopApp) relaunchArgs() []string {
+	args := []string{"-after-tcc-restart"}
+	if a.opts.LangExplicit && a.opts.Lang != "" {
+		args = append(args, "-lang", string(a.opts.Lang))
+	}
+	if strings.TrimSpace(a.opts.ConfigPath) != "" {
+		args = append(args, "-config", a.opts.ConfigPath)
+	}
+	if strings.TrimSpace(a.opts.ProviderOverride) != "" {
+		args = append(args, "-provider", a.opts.ProviderOverride)
+	}
+	if strings.TrimSpace(a.opts.SandboxID) != "" {
+		args = append(args, "-sandbox", a.opts.SandboxID)
+	}
+	return args
+}
+
+func buildOfflineSandboxReplaySteps(lang Language) (string, string, []ReplayStep) {
 	sandboxes := tutor.AllSandboxes()
 	steps := make([]ReplayStep, 0, len(sandboxes)*2)
 	seq := 1
@@ -747,11 +999,15 @@ func buildOfflineSandboxReplaySteps() (string, string, []ReplayStep) {
 				ID:     fmt.Sprintf("replay_%s_%d", sb.ID, i),
 			})
 		}
+		sbTitle := sb.TitleZH
+		if lang == LangEN {
+			sbTitle = sb.TitleEN
+		}
 		steps = append(steps, ReplayStep{
 			Seq:         seq,
 			ActionID:    "sandbox-" + sb.ID,
 			ActionKind:  "annotate",
-			Summary:     fmt.Sprintf("%s (%d targets)", sb.TitleEN, len(sb.Targets)),
+			Summary:     fmt.Sprintf("%s (%d)", sbTitle, len(sb.Targets)),
 			Outcome:     "verified",
 			Verified:    true,
 			LatencyMS:   1.2,
@@ -759,7 +1015,7 @@ func buildOfflineSandboxReplaySteps() (string, string, []ReplayStep) {
 		})
 		seq++
 	}
-	return "offline-sandboxes", "Dive Makeup Offline Sandboxes (Read-Only Replay)", steps
+	return "offline-sandboxes", copyFor(lang).ReplayOfflineTitle, steps
 }
 
 func selectOverlayBounds(d mygo.Display) mygo.Rectangle {
@@ -772,14 +1028,38 @@ func selectOverlayBounds(d mygo.Display) mygo.Rectangle {
 	return mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 720}
 }
 
-func displayIDString(d mygo.Display) string {
-	return strconv.FormatInt(d.ID, 10)
+// canonicalDisplayID aligns MyGo's Screen.Displays() identifier with internal/platform/observe's
+// native capture display IDs on every OS:
+//   - Windows: Win32 MONITORINFOEX.szDevice (`\\.\DISPLAY1` exposed as d.Label) (Audit P0-3)
+//   - macOS/Linux: numeric CGDirectDisplayID / X11/Wayland ID
+func canonicalDisplayID(goos string, id int64, label string) string {
+	if strings.EqualFold(strings.TrimSpace(goos), "windows") {
+		if clean := strings.TrimSpace(label); clean != "" {
+			return clean
+		}
+	}
+	return strconv.FormatInt(id, 10)
 }
 
-// Run launches the MyGo native GPU desktop event loop wired to all 5 protected windows,
+func displayIDString(d mygo.Display) string {
+	return canonicalDisplayID(runtime.GOOS, d.ID, d.Label)
+}
+
+// Run launches the MyGo native GPU desktop event loop wired to all protected windows,
 // dynamic multi-display Overlay rebuild, System Tray, and Carbon/Win32 GlobalShortcut.
 func (a *DesktopApp) Run() error {
 	defer a.Close()
+
+	if !a.opts.SmokeExit {
+		// Audit P1-1: Give Dive Makeup a single clean macOS Dock icon while dive-launcher stays LSUIElement
+		// and dive-approval runs as ActivationPolicyAccessory.
+		mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
+		// Audit P1-2: Enforce single desktop instance; secondary launches forward focus to the existing window.
+		if !mygo.App.RequestSingleInstanceLock() {
+			a.Logger.Info("another Dive Makeup desktop instance is already running; handing off focus")
+			return nil
+		}
+	}
 
 	var quitting atomic.Bool
 	offBeforeQuit := mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
@@ -816,6 +1096,15 @@ func (a *DesktopApp) Run() error {
 		liveWin := mygo.NewWindow(liveOpts)
 		applyWindowContentProtection(liveWin)
 		liveWin.SetVisibleOnAllWorkspaces(true)
+		a.LiveBar.OnDesiredHeight = func(h int) {
+			if h < liveBarCompactH {
+				h = liveBarCompactH
+			}
+			liveWin.SetSize(liveBarWindowWidth, h)
+		}
+		a.LiveBar.OnHide = func() {
+			liveWin.Hide()
+		}
 		liveWin.OnBlur(func() {
 			a.Dispatcher.Post(WindowRoleLiveBar, func() { a.LiveBar.AbortListening() })
 		})
@@ -922,6 +1211,18 @@ func (a *DesktopApp) Run() error {
 		})
 		a.Replay.OnClose = closeReplay
 
+		// 4c. Interactive offline visual Sandbox Preview window (Audit P0-6).
+		sandboxWin := mygo.NewWindow(SandboxWindowOptions(a.SandboxPreview))
+		applyWindowContentProtection(sandboxWin)
+		sandboxWin.OnClose(func(e *mygo.CloseEvent) {
+			if quitting.Load() {
+				return
+			}
+			e.PreventDefault()
+			sandboxWin.Hide()
+		})
+		a.SandboxPreview.OnClose = func() { sandboxWin.Hide() }
+
 		// 5. Dynamic per-display Overlay windows with complete destroy + security-flag rebuild (Pi P1-7)
 		// and on-demand Show/Hide so idle startup NEVER places a full-screen window over user apps.
 		overlayWins := make(map[string]*mygo.Window)
@@ -996,16 +1297,27 @@ func (a *DesktopApp) Run() error {
 			var primaryBounds mygo.Rectangle
 			var primaryInset domain.Point
 			if len(displays) > 0 {
-				primaryBounds = selectOverlayBounds(displays[0])
+				prim := displays[0]
+				for _, d := range displays {
+					if d.Primary {
+						prim = d
+						break
+					}
+				}
+				primaryBounds = selectOverlayBounds(prim)
 				primaryInset = domain.Point{
-					X: float64(primaryBounds.X - displays[0].Bounds.X),
-					Y: float64(primaryBounds.Y - displays[0].Bounds.Y),
+					X: float64(primaryBounds.X - prim.Bounds.X),
+					Y: float64(primaryBounds.Y - prim.Bounds.Y),
 				}
 				a.sandboxMu.Lock()
 				a.sandboxInset = primaryInset
+				a.primaryDisplayID = displayIDString(prim)
 				a.sandboxMu.Unlock()
 			} else {
 				primaryBounds = mygo.Rectangle{X: 0, Y: 0, Width: tutor.SandboxFlyerWidth, Height: tutor.SandboxFlyerHeight}
+				a.sandboxMu.Lock()
+				a.primaryDisplayID = ""
+				a.sandboxMu.Unlock()
 			}
 
 			for _, sb := range tutor.AllSandboxes() {
@@ -1094,8 +1406,10 @@ func (a *DesktopApp) Run() error {
 				if a.replayLoadGen.Load() != gen {
 					return
 				}
-				// Codex P1-25 & P2-07: Load store, enforce capture exclusion FIRST, and ONLY reveal
-				// TaskHeader / replayWin when exclusion or sharing suspension is confirmed!
+				// Codex P1-1 / P1-25 / P2-07: Mark Replay visible under opMu FIRST so no concurrent
+				// StartLiveSession can begin while RefreshFromStore validates capture exclusion.
+				// If RefreshFromStore fails closed, roll back replayVisible to false and keep hidden!
+				a.Core.SetReplayVisible(true)
 				a.Replay.Store.Load(taskID, title, steps)
 				if !a.Replay.RefreshFromStore() {
 					a.Core.SetReplayVisible(false)
@@ -1103,12 +1417,11 @@ func (a *DesktopApp) Run() error {
 					return
 				}
 				a.Replay.TaskHeader.Set(title)
-				a.Core.SetReplayVisible(true)
 				replayWin.Show()
 				replayWin.Focus()
 			}
 			if bc == nil {
-				tid, title, steps := buildOfflineSandboxReplaySteps()
+				tid, title, steps := buildOfflineSandboxReplaySteps(a.Replay.Lang.Get())
 				a.Dispatcher.Post(WindowRoleReplay, func() { showReplayOnUI(tid, title, steps) })
 				return
 			}
@@ -1119,12 +1432,12 @@ func (a *DesktopApp) Run() error {
 				if err != nil {
 					a.Logger.Warn("load broker tasks for replay failed", "err", err)
 					a.Dispatcher.Post(WindowRoleReplay, func() {
-						showReplayOnUI("error", "Dive Makeup Replay (Broker Unavailable)", nil)
+						showReplayOnUI("error", copyFor(a.Replay.Lang.Get()).ReplayBrokerUnavail, nil)
 					})
 					return
 				}
 				if len(tasks) == 0 {
-					tid, title, steps := buildOfflineSandboxReplaySteps()
+					tid, title, steps := buildOfflineSandboxReplaySteps(a.Replay.Lang.Get())
 					a.Dispatcher.Post(WindowRoleReplay, func() { showReplayOnUI(tid, title, steps) })
 					return
 				}
@@ -1133,7 +1446,7 @@ func (a *DesktopApp) Run() error {
 				if err != nil {
 					a.Logger.Warn("load broker task steps for replay failed", "err", err)
 					a.Dispatcher.Post(WindowRoleReplay, func() {
-						showReplayOnUI("error", "Dive Makeup Replay (Failed to Load Steps)", nil)
+						showReplayOnUI("error", copyFor(a.Replay.Lang.Get()).ReplayLoadFailed, nil)
 					})
 					return
 				}
@@ -1157,46 +1470,132 @@ func (a *DesktopApp) Run() error {
 				a.Dispatcher.Post(WindowRoleReplay, func() { showReplayOnUI(latest.ID, header, steps) })
 			}(bc)
 		}
-		refreshPermissionsUI := func() {
-			perms, _ := mygoPermissionAdapter{}.CheckAll()
-			a.Onboarding.ScreenPermStatus.Set(perms.ScreenRecording)
-			a.Onboarding.MicPermStatus.Set(perms.Microphone)
-			st := a.Core.OnboardingState()
-			needsRestart := mygoadapter.ScreenRecordingRelaunchRequired(
-				runtime.GOOS,
-				mygoadapter.PermissionStatus(perms.ScreenRecording),
-				a.guidedToScreen.Load(),
-			) && st.TCCRestartCount < control.MaxAutoTCCRestarts
-			a.Onboarding.ShowRestartButton.Set(needsRestart)
+		refreshPermissionsUI := func(explicitRecheck bool) {
+			go func() {
+				perms, _ := mygoPermissionAdapter{}.CheckAll()
+				ts := time.Now().Format("15:04:05")
+				a.Dispatcher.Post(WindowRoleOnboarding, func() {
+					a.Onboarding.ScreenPermStatus.Set(perms.ScreenRecording)
+					a.Onboarding.MicPermStatus.Set(perms.Microphone)
+					// Audit P0-1 & P1-2: Always show macOS "Restart to Apply" when Screen Recording is ungranted
+					// so users who already toggled the switch in System Settings are NEVER stuck.
+					needsRestart := runtime.GOOS == "darwin" && !perms.ScreenGranted()
+					a.Onboarding.ShowRestartButton.Set(needsRestart)
+					c := copyFor(a.Onboarding.Lang.Get())
+					if perms.ScreenGranted() {
+						if explicitRecheck || strings.TrimSpace(a.Onboarding.StatusMessage.Get()) != "" {
+							a.Onboarding.StatusMessage.Set(fmt.Sprintf("[%s] %s", ts, c.OnbRecheckGranted))
+						}
+					} else if explicitRecheck {
+						if runtime.GOOS == "darwin" {
+							a.Onboarding.StatusMessage.Set(fmt.Sprintf("[%s] %s", ts, c.OnbRecheckNeedsRestart))
+						} else {
+							a.Onboarding.StatusMessage.Set(fmt.Sprintf("[%s] %s", ts, c.OnbRecheckStillDenied))
+						}
+					}
+				})
+				// Audit P0-8: Auto-clear stale Screen Recording issue banners once permission is granted.
+				if perms.ScreenGranted() {
+					a.Dispatcher.Post(WindowRoleLiveBar, func() {
+						if cur := a.LiveBar.ActiveIssue.Get(); cur != nil &&
+							(cur.Code == control.IssueScreenPermissionRequired || cur.Code == control.IssueScreenPermissionRestartNeeded) {
+							a.LiveBar.SetIssue(nil)
+						}
+					})
+				}
+			}()
 		}
+		// Audit P2-5: Auto-refresh permission statuses whenever Onboarding regains focus (e.g. returning from System Settings).
+		onbWin.OnFocus(func() {
+			refreshPermissionsUI(false)
+		})
 		runTogglePTT := func() {
-			if tok := a.togglePTTToken.Swap(0); tok != 0 {
+			// Codex P1-3: Track pending async mic open under pttStateMu so a second hotkey press
+			// while opening cleanly cancels the open instead of spawning a duplicate BeginPTT.
+			a.pttStateMu.Lock()
+			if a.toggleOpening {
+				a.togglePTTSeq++
+				a.toggleOpening = false
+				a.pttStateMu.Unlock()
+				return
+			}
+			if tok := a.toggleToken; tok != 0 {
+				a.toggleToken = 0
+				a.pttStateMu.Unlock()
 				go func(t uint64) {
 					_, _, _ = a.Core.CommitPTT(context.Background(), PTTSourceGlobalToggle, t)
 				}(tok)
 				return
 			}
-			tok, err := a.Core.BeginPTT(PTTSourceGlobalToggle)
-			if err != nil {
-				return
-			}
-			a.togglePTTToken.Store(tok)
+			a.togglePTTSeq++
+			mySeq := a.togglePTTSeq
+			a.toggleOpening = true
+			a.pttStateMu.Unlock()
+
+			go func(seq uint64) {
+				tok, err := a.Core.BeginPTT(PTTSourceGlobalToggle)
+				a.pttStateMu.Lock()
+				if err != nil {
+					if a.togglePTTSeq == seq {
+						a.toggleOpening = false
+					}
+					a.pttStateMu.Unlock()
+					return
+				}
+				if a.togglePTTSeq != seq || !a.toggleOpening {
+					a.pttStateMu.Unlock()
+					a.Core.AbortPTT(PTTSourceGlobalToggle, tok, false)
+					return
+				}
+				a.toggleOpening = false
+				a.toggleToken = tok
+				a.pttStateMu.Unlock()
+			}(mySeq)
 		}
 
 		executeIssueAction := func(action control.IssueActionKind) {
 			switch action {
 			case control.ActionOpenScreenSettings:
 				a.guidedToScreen.Store(true)
-				_ = mygoadapter.OpenM1PermissionSettings(mygoadapter.PermissionScreenRecording)
-				refreshPermissionsUI()
+				a.Core.RecordScreenPermissionPrompt()
+				go func() {
+					// Audit P0-1 & P0-3: On macOS, invoke CGRequestScreenCaptureAccess first so Dive Makeup
+					// registers in System Settings -> Screen Recording before deep-linking to the pane.
+					if runtime.GOOS == "darwin" {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						_, _ = mygoadapter.RequestM1Permission(ctx, mygoadapter.PermissionScreenRecording)
+						cancel()
+					}
+					_ = mygoadapter.OpenM1PermissionSettings(mygoadapter.PermissionScreenRecording)
+					a.Dispatcher.Post(WindowRoleOnboarding, func() {
+						a.Onboarding.StatusMessage.Set(copyFor(a.Onboarding.Lang.Get()).OnbScreenRequestedHint)
+					})
+					refreshPermissionsUI(false)
+				}()
 			case control.ActionOpenMicSettings:
-				_ = mygoadapter.OpenM1PermissionSettings(mygoadapter.PermissionMicrophone)
-				refreshPermissionsUI()
+				a.Core.RecordMicPermissionPrompt()
+				go func() {
+					// Audit P0-3: Request native OS mic prompt first when NotDetermined; open Settings when Denied.
+					cur, _ := mygoadapter.CheckM1Permission(mygoadapter.PermissionMicrophone)
+					if cur == mygoadapter.PermissionNotDetermined {
+						ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+						_, _ = mygoadapter.RequestM1Permission(ctx, mygoadapter.PermissionMicrophone)
+						cancel()
+						a.Dispatcher.Post(WindowRoleOnboarding, func() {
+							a.Onboarding.StatusMessage.Set(copyFor(a.Onboarding.Lang.Get()).OnbMicRequestedHint)
+						})
+					} else {
+						_ = mygoadapter.OpenM1PermissionSettings(mygoadapter.PermissionMicrophone)
+					}
+					refreshPermissionsUI(false)
+				}()
 			case control.ActionRecheckPermissions:
-				refreshPermissionsUI()
+				refreshPermissionsUI(true)
 			case control.ActionRestartAfterTCC:
-				if allowed, _ := a.Core.PrepareTCCRestart(); allowed {
-					mygo.App.Relaunch("--after-tcc-restart")
+				// Audit P0-1 & P1-2: Explicit user clicks on "Restart to Apply" persist pending_tcc_restart
+				// without permanent single-use lockout, and preserve user flags cleanly on Relaunch.
+				if a.Core.PrepareManualTCCRestart() {
+					mygo.App.Relaunch(a.relaunchArgs()...)
 				}
 			case control.ActionOpenSettings, control.ActionSwitchProvider:
 				openSettings()
@@ -1215,6 +1614,7 @@ func (a *DesktopApp) Run() error {
 		var tray *mygo.Tray
 		trayCB := TrayCallbacks{
 			OnShowLiveBar: func() { liveWin.Show() },
+			OnHideLiveBar: func() { liveWin.Hide() },
 			OnStartLive:   func() { go func() { _ = a.Core.StartLiveSession(context.Background()) }() },
 			OnTogglePTT:   runTogglePTT,
 			OnInterrupt:   func() { a.Core.InterruptReply(control.StopSourceTrayInterrupt, "tray interrupt") },
@@ -1233,23 +1633,52 @@ func (a *DesktopApp) Run() error {
 			a.Logger.Warn("system tray unavailable on host", "err", err)
 		}
 
+		if !a.opts.SmokeExit {
+			// Audit P1-2 & P0-10: Clicking Dock icon or launching a second instance restores LiveBar cleanly.
+			mygo.App.OnActivate(func(_ bool) {
+				liveWin.Show()
+			})
+			mygo.App.OnSecondInstance(func(args []string, _ string) {
+				liveWin.Show()
+				for _, arg := range args {
+					if arg == "-after-tcc-restart" || arg == "--after-tcc-restart" {
+						refreshPermissionsUI(true)
+						openOnboarding()
+						break
+					}
+				}
+			})
+		}
+
 		a.LiveBar.OnLangChange = func(lang Language) {
 			c := copyFor(lang)
 			inputWin.SetTitle(c.InputTitle)
 			settingsWin.SetTitle(c.SettingsTitle)
 			onbWin.SetTitle(c.OnbTitle)
+			replayWin.SetTitle(c.ReplayTitle)
+			sandboxWin.SetTitle(c.OnbSandboxWindowTitle)
 			if tray != nil {
 				tray.SetToolTip(c.TrayTooltip)
 				tray.SetMenu(BuildTrayMenu(lang, trayCB))
 			}
+			// Audit P1-10: Persist language choice immediately so restarts honor user's toggle.
+			go func(l string) {
+				if err := a.Core.SaveLanguage(l); err != nil {
+					a.Logger.Warn("persist language preference failed", "err", err)
+				}
+			}(string(lang))
 		}
 		a.LiveBar.OnOpenInput = func() {
+			a.QuickInput.ErrorText.Set("")
 			inputWin.SetTitle(copyFor(a.QuickInput.Lang.Get()).InputTitle)
 			inputWin.Show()
 			inputWin.Focus()
 		}
 		a.LiveBar.OnOpenSetting = openSettings
-		a.LiveBar.OnOpenGuide = openOnboarding
+		a.LiveBar.OnOpenGuide = func() {
+			refreshPermissionsUI(false)
+			openOnboarding()
+		}
 		a.LiveBar.OnOpenReplay = openReplay
 		a.LiveBar.OnIssueAction = executeIssueAction
 
@@ -1259,6 +1688,7 @@ func (a *DesktopApp) Run() error {
 			lc := a.launcherClient
 			a.ipcMu.Unlock()
 			if lc == nil {
+				a.LiveBar.SetExecMode(false, copyFor(a.LiveBar.Lang.Get()).ExecErrGeneric)
 				return
 			}
 			go func(client *uiclient.LauncherClient) {
@@ -1268,7 +1698,7 @@ func (a *DesktopApp) Run() error {
 				if err != nil {
 					a.Logger.Warn("enable controlled execution failed", "err", err)
 					a.Dispatcher.Post(WindowRoleLiveBar, func() {
-						a.LiveBar.SetExecMode(false, "Execution unavailable: check OS Accessibility / Input Monitoring permissions")
+						a.LiveBar.SetExecMode(false, formatExecEnableError(a.LiveBar.Lang.Get(), err))
 					})
 					return
 				}
@@ -1282,7 +1712,7 @@ func (a *DesktopApp) Run() error {
 						a.Core.SetExtraExcludePIDs(nil)
 					}
 					a.Dispatcher.Post(WindowRoleLiveBar, func() {
-						a.LiveBar.SetExecMode(false, "Execution failed: broker read ticket missing")
+						a.LiveBar.SetExecMode(false, copyFor(a.LiveBar.Lang.Get()).ExecErrTicketMissing)
 					})
 					return
 				}
@@ -1293,7 +1723,7 @@ func (a *DesktopApp) Run() error {
 						a.Core.SetExtraExcludePIDs(nil)
 					}
 					a.Dispatcher.Post(WindowRoleLiveBar, func() {
-						a.LiveBar.SetExecMode(false, "Execution failed: broker authentication error")
+						a.LiveBar.SetExecMode(false, copyFor(a.LiveBar.Lang.Get()).ExecErrAuth)
 					})
 					return
 				}
@@ -1314,7 +1744,7 @@ func (a *DesktopApp) Run() error {
 					a.ipcMu.Unlock()
 					if stillMine {
 						a.Dispatcher.Post(WindowRoleLiveBar, func() {
-							a.LiveBar.SetExecMode(false, "Broker connection closed — verify status")
+							a.LiveBar.SetExecMode(false, copyFor(a.LiveBar.Lang.Get()).ExecErrClosed)
 						})
 					}
 				}(bc)
@@ -1351,7 +1781,7 @@ func (a *DesktopApp) Run() error {
 					return
 				}
 				a.Dispatcher.Post(WindowRoleLiveBar, func() {
-					a.LiveBar.ExecStatusHint.Set("Stop/cleanup unconfirmed — check broker process")
+					a.LiveBar.ExecStatusHint.Set(copyFor(a.LiveBar.Lang.Get()).ExecErrCleanup)
 				})
 			}()
 		}
@@ -1404,22 +1834,39 @@ func (a *DesktopApp) Run() error {
 				if bc != nil {
 					_ = bc.Close()
 				}
-				// Codex P1-16: Stop active screen sharing if launcher disappears unexpectedly!
+				// Codex P1-16 & Audit P1-1: Stop active screen sharing AND exit cleanly if parent dive-launcher dies unexpectedly
+				// so `dive` never stays behind as a macOS orphan process.
 				a.Core.StopSession(control.StopSourceDisconnect, "dive-launcher control connection closed")
 				a.Dispatcher.Post(WindowRoleLiveBar, func() {
 					a.LiveBar.LauncherConnected.Set(false)
 					a.LiveBar.SetExecMode(false, "")
 				})
+				if !quitting.Load() {
+					a.Logger.Info("dive-launcher exited; terminating companion UI process cleanly")
+					mygo.App.Quit()
+				}
 			}()
 		}
 
-		a.QuickInput.OnClose = func() { inputWin.Hide() }
+		a.QuickInput.OnClose = func() {
+			a.QuickInput.ErrorText.Set("")
+			inputWin.Hide()
+		}
 		a.QuickInput.OnSubmit = func(text string) {
+			a.QuickInput.ErrorText.Set("")
 			inputWin.Hide()
 			go func(prompt string) {
 				turnID, err := a.SubmitActivePrompt(context.Background(), prompt)
 				if err != nil {
 					a.Logger.Warn("prompt submission rejected", "epoch", a.Epochs.Current(), "err", err)
+					iss := control.ClassifyError(err)
+					// Audit P0-7: Never silently drop a failed prompt — restore Draft, show localized error, and re-open QuickInput.
+					a.Dispatcher.Post(WindowRoleQuickInput, func() {
+						a.QuickInput.Draft.Set(prompt)
+						a.QuickInput.ErrorText.Set(iss.Title(string(a.QuickInput.Lang.Get())))
+						inputWin.Show()
+						inputWin.Focus()
+					})
 					return
 				}
 				a.Logger.Info("turn submitted", "epoch", a.Epochs.Current(), "turn", turnID, "len", len(prompt))
@@ -1430,34 +1877,17 @@ func (a *DesktopApp) Run() error {
 			settingsWin.Hide()
 		}
 
-		a.Onboarding.OnStart = func() {
-			step := a.Core.AdvanceOnboardingFromWelcome()
-			a.Onboarding.Step.Set(step)
-			refreshPermissionsUI()
-		}
-		a.Onboarding.OnOpenScreenSetting = func() { executeIssueAction(control.ActionOpenScreenSettings) }
-		a.Onboarding.OnOpenMicSetting = func() { executeIssueAction(control.ActionOpenMicSettings) }
-		a.Onboarding.OnRecheckPerms = refreshPermissionsUI
-		a.Onboarding.OnRestartAfterTCC = func() { executeIssueAction(control.ActionRestartAfterTCC) }
-		a.Onboarding.OnSkipOffline = func() {
-			_, _ = a.Core.CheckAndAdvanceOnboardingPermissions(false, true)
-			step := a.Core.AdvanceOnboardingFromProvider(true)
-			a.Onboarding.Step.Set(step)
-		}
-		a.Onboarding.OnContinuePerms = func() {
-			ok, _ := a.Core.CheckAndAdvanceOnboardingPermissions(a.guidedToScreen.Load(), false)
-			if ok {
-				a.Onboarding.Step.Set(a.Core.OnboardingState().Step)
-			}
-			refreshPermissionsUI()
-		}
-		a.Onboarding.OnOpenSettings = openSettings
-		a.Onboarding.OnSkipProvider = func() {
-			a.Onboarding.Step.Set(a.Core.AdvanceOnboardingFromProvider(true))
-		}
-		a.Onboarding.OnRunSandbox = func(sandboxID string) {
+		runVisualSandbox := func(sandboxID string) {
+			a.Dispatcher.Post(WindowRoleSandbox, func() {
+				a.SandboxPreview.SandboxID.Set(sandboxID)
+				a.SandboxPreview.PassedText.Set("")
+				sandboxWin.SetTitle(copyFor(a.SandboxPreview.Lang.Get()).OnbSandboxWindowTitle)
+				sandboxWin.Show()
+				sandboxWin.Focus()
+			})
 			go func(id string) {
 				if err := a.StartSandbox(context.Background(), id); err != nil {
+					a.Logger.Warn("start visual sandbox failed", "sandbox", id, "err", err)
 					return
 				}
 				if spec, ok := tutor.SandboxByID(id); ok {
@@ -1465,10 +1895,64 @@ func (a *DesktopApp) Run() error {
 				}
 			}(sandboxID)
 		}
+		a.SandboxPreview.OnRerun = runVisualSandbox
+
+		a.Onboarding.OnStart = func() {
+			step := a.Core.AdvanceOnboardingFromWelcome()
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(step)
+			refreshPermissionsUI(false)
+		}
+		a.Onboarding.OnBack = func() {
+			step := a.Core.GoBackOnboarding()
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(step)
+			if step == control.OnboardingStepPermissions {
+				refreshPermissionsUI(false)
+			}
+		}
+		a.Onboarding.OnOpenScreenSetting = func() { executeIssueAction(control.ActionOpenScreenSettings) }
+		a.Onboarding.OnOpenMicSetting = func() { executeIssueAction(control.ActionOpenMicSettings) }
+		a.Onboarding.OnRecheckPerms = func() { refreshPermissionsUI(true) }
+		a.Onboarding.OnRestartAfterTCC = func() { executeIssueAction(control.ActionRestartAfterTCC) }
+		a.Onboarding.OnSkipOffline = func() {
+			_, _ = a.Core.CheckAndAdvanceOnboardingPermissions(false, true)
+			step := a.Core.AdvanceOnboardingFromProvider(true)
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(step)
+		}
+		a.Onboarding.OnContinuePerms = func() {
+			ok, advisory := a.Core.CheckAndAdvanceOnboardingPermissions(a.guidedToScreen.Load(), false)
+			if ok {
+				a.Onboarding.StatusMessage.Set("")
+				a.Onboarding.Step.Set(a.Core.OnboardingState().Step)
+			} else if advisory != nil {
+				a.Onboarding.StatusMessage.Set(advisory.Summary(string(a.Onboarding.Lang.Get())))
+			}
+			refreshPermissionsUI(false)
+		}
+		a.Onboarding.OnOpenSettings = openSettings
+		a.Onboarding.OnContinueProvider = func() {
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(a.Core.AdvanceOnboardingFromProvider(false))
+		}
+		a.Onboarding.OnSkipProvider = func() {
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.Step.Set(a.Core.AdvanceOnboardingFromProvider(true))
+		}
+		a.Onboarding.OnRunSandbox = runVisualSandbox
+		a.Onboarding.OnResetGuide = func() {
+			st := a.Core.ResetOnboarding()
+			a.Onboarding.StatusMessage.Set("")
+			a.Onboarding.SetCompletedSandboxes(st.CompletedSandboxes)
+			a.Onboarding.Step.Set(st.Step)
+			refreshPermissionsUI(false)
+		}
 		a.Onboarding.OnFinish = func() {
 			a.Core.CompleteOnboarding()
 			a.Onboarding.Step.Set(control.OnboardingStepComplete)
 			onbWin.Hide()
+			sandboxWin.Hide()
 			liveWin.Show()
 		}
 
@@ -1489,7 +1973,8 @@ func (a *DesktopApp) Run() error {
 		}
 
 		if !a.opts.SmokeExit && (!a.Core.OnboardingState().Completed || a.opts.AfterTCCRestart) {
-			refreshPermissionsUI()
+			a.Core.RecordOnboardingShown()
+			refreshPermissionsUI(a.opts.AfterTCCRestart)
 			openOnboarding()
 		}
 

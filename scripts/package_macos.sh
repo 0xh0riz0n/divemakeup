@@ -177,44 +177,54 @@ NOTARIZED=0
 if [[ "$IS_DARWIN" -eq 1 ]]; then
   ENT_DIVE="${ROOT_DIR}/packaging/macos/entitlements.plist"
   ENT_BASE="${ROOT_DIR}/packaging/macos/entitlements-base.plist"
-  NON_AUDIO_TARGETS=(
-    "${MACOS_DIR}/dive-broker"
-    "${MACOS_DIR}/dive-approval"
-    "${MACOS_DIR}/dive-supervisor"
-    "${MACOS_DIR}/dive-runtime"
-    "${MACOS_DIR}/dive-mcp"
-    "${MACOS_DIR}/dive-launcher"
+  # Every helper binary receives an explicit reverse-DNS --identifier so macOS Keychain ACLs
+  # and TCC diagnostics never fall back to bare basenames like "dive".
+  # The responsible main bundle executable (dive-launcher / DiveMakeup.app) MUST carry
+  # com.apple.security.device.audio-input alongside dive so Hardened Runtime TCC checks on
+  # the responsible process allow optional microphone capture.
+  HELPER_TARGETS=(
+    "dive-broker:com.webcasa.divemakeup.broker:${ENT_BASE}"
+    "dive-approval:com.webcasa.divemakeup.approval:${ENT_BASE}"
+    "dive-supervisor:com.webcasa.divemakeup.supervisor:${ENT_BASE}"
+    "dive-runtime:com.webcasa.divemakeup.runtime:${ENT_BASE}"
+    "dive-mcp:com.webcasa.divemakeup.mcp:${ENT_BASE}"
+    "dive-launcher:com.webcasa.divemakeup:${ENT_DIVE}"
   )
 
   if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
     echo "  -> Developer ID bottom-up signing (Hardened Runtime + least-privilege entitlements)"
     run_codesign --force --options runtime --timestamp \
+      --identifier "com.webcasa.divemakeup.dive" \
       --entitlements "$ENT_DIVE" \
       --sign "$SIGNING_ID" \
       "${MACOS_DIR}/dive"
-    for target in "${NON_AUDIO_TARGETS[@]}"; do
+    for spec in "${HELPER_TARGETS[@]}"; do
+      IFS=':' read -r bin ident ent <<<"$spec"
       run_codesign --force --options runtime --timestamp \
-        --entitlements "$ENT_BASE" \
+        --identifier "$ident" \
+        --entitlements "$ent" \
         --sign "$SIGNING_ID" \
-        "$target"
+        "${MACOS_DIR}/${bin}"
     done
     run_codesign --force --options runtime --timestamp \
-      --entitlements "$ENT_BASE" \
+      --entitlements "$ENT_DIVE" \
       --sign "$SIGNING_ID" \
       "$APP_DIR"
   else
     echo "  -> Ad-hoc bottom-up signing (development build; set APPLE_SIGNING_IDENTITY for release)"
-    codesign --force --sign - "${MACOS_DIR}/dive"
-    for target in "${NON_AUDIO_TARGETS[@]}"; do
-      codesign --force --sign - "$target"
+    codesign --force --identifier "com.webcasa.divemakeup.dive" --entitlements "$ENT_DIVE" --sign - "${MACOS_DIR}/dive"
+    for spec in "${HELPER_TARGETS[@]}"; do
+      IFS=':' read -r bin ident ent <<<"$spec"
+      codesign --force --identifier "$ident" --entitlements "$ent" --sign - "${MACOS_DIR}/${bin}"
     done
-    codesign --force --sign - "$APP_DIR"
+    codesign --force --entitlements "$ENT_DIVE" --sign - "$APP_DIR"
   fi
 
   echo "  -> Verifying strict bottom-up code signatures"
   codesign --verify --strict --verbose=2 "${MACOS_DIR}/dive"
-  for target in "${NON_AUDIO_TARGETS[@]}"; do
-    codesign --verify --strict --verbose=2 "$target"
+  for spec in "${HELPER_TARGETS[@]}"; do
+    IFS=':' read -r bin _ _ <<<"$spec"
+    codesign --verify --strict --verbose=2 "${MACOS_DIR}/${bin}"
   done
   codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 

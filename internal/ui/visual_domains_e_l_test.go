@@ -674,19 +674,19 @@ func TestVisualDomainI_ReplayWindowStates(t *testing.T) {
 	st.TaskHeader.Set("Deploy Audit Task (task-vis-1)")
 	st.RefreshFromStore()
 	imgI02a := rasterizeFrame(t, tt, 560, 260)
-	if err := tt.Click("Next"); err != nil {
+	if err := tt.Click(copyFor(LangZH).ReplayNext); err != nil {
 		t.Fatalf("TC-I02 click Next: %v", err)
 	}
 	imgI02b := rasterizeFrame(t, tt, 560, 260)
-	if st.StepCounter.Get() != "Step 2 / 2" {
-		t.Fatalf("TC-I02: expected Step 2 / 2, got %q", st.StepCounter.Get())
+	if st.StepCounter.Get() != "2 / 2" {
+		t.Fatalf("TC-I02: expected 2 / 2, got %q", st.StepCounter.Get())
 	}
 	ovImg := renderOverlayTransparentRGBA(t, ovStore, 640, 360)
-	if err := tt.Click("Prev"); err != nil {
+	if err := tt.Click(copyFor(LangZH).ReplayPrev); err != nil {
 		t.Fatalf("TC-I02 click Prev: %v", err)
 	}
 	tt.Frame()
-	if st.StepCounter.Get() != "Step 1 / 2" {
+	if st.StepCounter.Get() != "1 / 2" {
 		t.Fatalf("TC-I02 Prev failed: %q", st.StepCounter.Get())
 	}
 	diffStep := pixelDiffRatio(imgI02a, imgI02b, image.Rectangle{}, 8)
@@ -728,7 +728,8 @@ func TestVisualDomainI_ReplayWindowStates(t *testing.T) {
 		t.Fatal("TC-I04: expected RefreshFromStore=false when exclusion unverified & sharing unconfirmed")
 	}
 	imgI04 := rasterizeFrame(t, tt, 560, 260)
-	if !strings.Contains(st.TaskHeader.Get(), "Hidden") || !strings.Contains(st.StepDetail.Get(), "Replay hidden") {
+	cZH := copyFor(LangZH)
+	if st.TaskHeader.Get() != cZH.ReplayHiddenTitle || st.StepDetail.Get() != cZH.ReplayHiddenDetail {
 		t.Fatalf("TC-I04: expected safe hidden placeholder, got header=%q detail=%q", st.TaskHeader.Get(), st.StepDetail.Get())
 	}
 	sI04 := saveVisualPNG(t, "I04_replay_exclusion_blocked_placeholder.png", imgI04, "ReplayWindow Fail-Closed Blocked (Sensitive Content Replaced by Safe Placeholder)", true)

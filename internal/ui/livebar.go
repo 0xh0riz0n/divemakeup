@@ -1,11 +1,20 @@
 package ui
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/web-casa/divemakeup/internal/control"
+)
+
+const (
+	liveBarWindowWidth  = 740
+	liveBarCompactH     = 92 // Primary 46 + gap 4 + Secondary 38 + 4px bottom breathing room (zero invisible click-trap!)
+	liveBarBannerExtraH = 74
+	liveBarTranscriptH  = 58
 )
 
 // LiveBarState holds reactive Signals for the permanently non-focus-stealing LiveBar capsule.
@@ -20,8 +29,10 @@ type LiveBarState struct {
 	ActiveIssue         *ui.Signal[*control.Issue]
 	LauncherConnected   *ui.Signal[bool]
 	ExecMode            *ui.Signal[bool]
+	ExecStarting        *ui.Signal[bool]
 	ConsentPending      *ui.Signal[bool]
 	ExecStatusHint      *ui.Signal[string]
+	TranscriptText      *ui.Signal[string]
 	OnTogglePTT         func(listening bool)
 	OnAbortPTT          func() // Invoked when LiveBar Hold-to-Talk is aborted (Stop/blur/epoch revoke) so PTT never commits.
 	OnOpenInput         func()
@@ -29,6 +40,8 @@ type LiveBarState struct {
 	OnOpenSetting       func()
 	OnOpenGuide         func()
 	OnOpenReplay        func()
+	OnHide              func()
+	OnDesiredHeight     func(height int)
 	OnConfirmEnableExec func() // Invoked ONLY after explicit two-step in-UI consent banner confirmation (ADR-0004).
 	OnDisableExec       func()
 	OnLangChange        func(lang Language)
@@ -60,8 +73,10 @@ func NewLiveBarStateWithLang(langSig *ui.Signal[Language], initialEpoch uint64) 
 		ActiveIssue:       ui.NewSignal[*control.Issue](nil),
 		LauncherConnected: ui.NewSignal(false),
 		ExecMode:          ui.NewSignal(false),
+		ExecStarting:      ui.NewSignal(false),
 		ConsentPending:    ui.NewSignal(false),
 		ExecStatusHint:    ui.NewSignal(""),
+		TranscriptText:    ui.NewSignal(""),
 	}
 }
 
@@ -88,7 +103,7 @@ func (st *LiveBarState) SetPhase(phase control.SessionPhase) {
 }
 
 func (st *LiveBarState) effectiveStatusText(lang Language, phase control.SessionPhase) string {
-	if st.ExecMode != nil && st.ExecMode.Get() && (phase == control.SessionPhaseActive || phase == "") {
+	if st.ExecMode != nil && st.ExecMode.Get() && phase != control.SessionPhaseStoppedForSafety {
 		return copyFor(lang).ModeExec
 	}
 	return PhaseStatusText(lang, phase)
@@ -97,9 +112,43 @@ func (st *LiveBarState) effectiveStatusText(lang Language, phase control.Session
 // SetExecMode updates ExecMode and refreshes StatusText cleanly on the UI thread.
 func (st *LiveBarState) SetExecMode(enabled bool, hint string) {
 	st.ExecMode.Set(enabled)
+	if st.ExecStarting != nil {
+		st.ExecStarting.Set(false)
+	}
 	st.ConsentPending.Set(false)
 	st.ExecStatusHint.Set(hint)
 	st.StatusText.Set(st.effectiveStatusText(st.Lang.Get(), st.Phase.Get()))
+}
+
+// SetTranscript updates the live AI reply subtitle shown below LiveBar (bounded for readability).
+func (st *LiveBarState) SetTranscript(text string) {
+	if st.TranscriptText == nil {
+		return
+	}
+	clean := strings.TrimSpace(strings.ReplaceAll(text, "\n", " "))
+	runes := []rune(clean)
+	if len(runes) > 160 {
+		clean = string(runes[:157]) + "…"
+	}
+	st.TranscriptText.Set(clean)
+}
+
+// DesiredHeight computes the exact tight window height for the currently visible LiveBar rows
+// so idle transparent pixels below the capsule NEVER create an invisible click-intercepting hole (Audit P0-10).
+func (st *LiveBarState) DesiredHeight() int {
+	h := liveBarCompactH
+	if st.TranscriptText != nil && strings.TrimSpace(st.TranscriptText.Get()) != "" {
+		h += liveBarTranscriptH
+	}
+	if st.ConsentPending.Get() && !st.ExecMode.Get() {
+		h += liveBarBannerExtraH
+	} else if strings.TrimSpace(st.ExecStatusHint.Get()) != "" {
+		h += liveBarBannerExtraH
+	}
+	if st.ActiveIssue.Get() != nil {
+		h += liveBarBannerExtraH + 14
+	}
+	return h
 }
 
 // SetListening updates the PTT listening state on normal user press/release on the UI thread
@@ -137,12 +186,16 @@ func (st *LiveBarState) SetIssue(iss *control.Issue) {
 }
 
 // LiveBarWindowOptions returns upstream MyGo v1.0.0-beta.13 options for a permanently
-// non-focusing floating panel capsule. It uses DisableFocus + Panel (NOT fork-only fields).
+// non-focusing floating panel capsule sized tightly to its active content (zero idle click-hole).
 func LiveBarWindowOptions(state *LiveBarState) mygo.WindowOptions {
+	initH := liveBarCompactH
+	if state != nil {
+		initH = state.DesiredHeight()
+	}
 	return mygo.WindowOptions{
 		Title:          "Dive Makeup LiveBar",
-		Width:          700,
-		Height:         176,
+		Width:          liveBarWindowWidth,
+		Height:         initH,
 		UseContentSize: true,
 		Frameless:      true,
 		Transparent:    true,
@@ -169,7 +222,7 @@ var (
 		s.Padding(s.Pad(6, 12)),
 		s.Gap(6),
 		s.Align(s.Center),
-		s.Background(s.RGBA(18, 22, 32, 0.92)),
+		s.Background(s.RGBA(18, 22, 32, 0.94)),
 		s.Radius(23),
 		s.BorderWidth(1),
 		s.BorderColor(s.RGBA(255, 255, 255, 0.16)),
@@ -180,25 +233,38 @@ var (
 		s.Padding(s.Pad(4, 12)),
 		s.Gap(6),
 		s.Align(s.Center),
-		s.Background(s.RGBA(18, 22, 32, 0.84)),
+		s.Background(s.RGBA(18, 22, 32, 0.86)),
 		s.Radius(14),
 		s.BorderWidth(1),
 		s.BorderColor(s.RGBA(255, 255, 255, 0.10)),
 	)
 	orbBase = s.Of(
-		s.Width(16),
-		s.Height(16),
-		s.Radius(8),
+		s.Width(14),
+		s.Height(14),
+		s.Radius(7),
 	)
 	liveBarStatus = s.Of(
 		s.FontSize(13),
 		s.TextColor(s.Hex("#F3F4F6")),
 	)
-	issueBannerBox = s.Of(
+	transcriptBannerBox = s.Of(
 		s.Width(s.Fill),
 		s.Padding(s.Pad(8, 12)),
 		s.Gap(8),
 		s.Align(s.Center),
+		s.Background(s.RGBA(15, 23, 42, 0.94)),
+		s.Radius(14),
+		s.BorderWidth(1),
+		s.BorderColor(s.RGBA(56, 189, 248, 0.55)),
+	)
+	transcriptTextStyle = s.Of(
+		s.FontSize(12),
+		s.TextColor(s.Hex("#E0F2FE")),
+	)
+	issueBannerBox = s.Of(
+		s.Width(s.Fill),
+		s.Padding(s.Pad(8, 12)),
+		s.Gap(6),
 		s.Background(s.RGBA(30, 41, 59, 0.96)),
 		s.Radius(14),
 		s.BorderWidth(1),
@@ -208,10 +274,14 @@ var (
 		s.FontSize(12),
 		s.TextColor(s.Hex("#FEF3C7")),
 	)
+	issueSummaryStyle = s.Of(
+		s.FontSize(11),
+		s.TextColor(s.Hex("#CBD5E1")),
+	)
 )
 
-// RenderLiveBar builds the fine-grained Signals-driven native GPU capsule UI with split
-// Interrupt (pause reply) and Stop (end session) buttons plus an actionable Issue banner.
+// RenderLiveBar builds the fine-grained Signals-driven native GPU capsule UI with draggable header,
+// hide control, live AI transcript bubble, split Interrupt/Stop, and non-overflowing Issue banners.
 func RenderLiveBar(state *LiveBarState) {
 	ctx := ui.Current()
 	applyTransparentRoot(ctx, true)
@@ -219,26 +289,38 @@ func RenderLiveBar(state *LiveBarState) {
 		state.OnContext(ctx)
 	}
 
+	// Keep the frameless window tightly sized to visible rows so invisible transparent areas
+	// never block mouse clicks on windows underneath (Audit P0-10).
+	ui.Watch(state.DesiredHeight, func(nextH, _ int) {
+		if state.OnDesiredHeight != nil {
+			state.OnDesiredHeight(nextH)
+		}
+	})
+
 	ui.Column().Style(liveBarContainer).Children(func() {
 		ui.Row().Style(liveBarShell).Children(func() {
-			ui.Box().Style(orbBase, s.Background(func() s.Color {
-				if state.Listening.Get() {
-					return s.Hex("#10B981")
-				}
-				if iss := state.ActiveIssue.Get(); iss != nil && iss.Severity == control.IssueSeverityCritical {
-					return s.Hex("#EF4444")
-				}
-				if state.ExecMode.Get() {
-					return s.Hex("#F59E0B")
-				}
-				return s.Hex("#3B82F6")
-			}))
-			ui.Text(state.StatusText).Style(liveBarStatus)
-			ui.Spacer()
+			// Draggable handle area: orb + status + spacer allow dragging LiveBar anywhere on screen.
+			ui.Row().DragWindow().Style(s.Of(s.Grow(1), s.Gap(8), s.Align(s.Center))).Children(func() {
+				ui.Box().Style(orbBase, s.Background(func() s.Color {
+					if state.Listening.Get() {
+						return s.Hex("#10B981")
+					}
+					if iss := state.ActiveIssue.Get(); iss != nil && iss.Severity == control.IssueSeverityCritical {
+						return s.Hex("#EF4444")
+					}
+					if state.ExecMode.Get() {
+						return s.Hex("#F59E0B")
+					}
+					return s.Hex("#38BDF8")
+				}))
+				ui.Text(state.StatusText).Style(liveBarStatus)
+				ui.Spacer()
+			})
 
-			// True hold-to-talk using OnPointer so PointerCancel (blur/drag-cancel/window-hide)
-			// aborts via AbortListening instead of firing OnPress(false) -> OnTogglePTT(false) commit.
-			ui.PrimaryButton(func() string {
+			// Hold-to-Talk using OnPointer: PointerCancel aborts cleanly; dragging pointer far outside
+			// before release cancels instead of committing a paid model turn (Audit P1-3).
+			var pttBtn ui.Element
+			pttBtn = ui.PrimaryButton(func() string {
 				c := copyFor(state.Lang.Get())
 				if state.Listening.Get() {
 					return c.PTTListening
@@ -248,22 +330,26 @@ func RenderLiveBar(state *LiveBarState) {
 				switch ev.Kind {
 				case ui.PointerPress:
 					if ev.Button == 0 {
-						state.SetListening(true)
+						if state.Listening.Get() {
+							// If Global Toggle started listening, clicking the button cleanly stops & commits it.
+							state.SetListening(false)
+						} else {
+							state.SetListening(true)
+						}
 					}
 				case ui.PointerRelease:
 					if ev.Button == 0 && state.Listening.Get() {
-						state.SetListening(false)
+						b := pttBtn.Bounds()
+						if b.W > 0 && b.H > 0 && (ev.X < -8 || ev.Y < -8 || ev.X > b.W+8 || ev.Y > b.H+8) {
+							state.AbortListening()
+						} else {
+							state.SetListening(false)
+						}
 					}
 				case ui.PointerCancel:
 					state.AbortListening()
 				}
 			})
-
-			// Single-window capture is fail-closed unsupported in M1; keep honest disabled state
-			// so the UI can never claim single-window sharing while uploading full display frames.
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).ScopeSingleWinSoon
-			}).Disabled(true)
 
 			ui.Button(func() string {
 				return copyFor(state.Lang.Get()).OpenInput
@@ -286,6 +372,14 @@ func RenderLiveBar(state *LiveBarState) {
 				state.StatusText.Set(state.effectiveStatusText(next, state.Phase.Get()))
 				if state.OnLangChange != nil {
 					state.OnLangChange(next)
+				}
+			})
+
+			ui.Button(func() string {
+				return copyFor(state.Lang.Get()).HideLiveBar
+			}).OnClick(func() {
+				if state.OnHide != nil {
+					state.OnHide()
 				}
 			})
 
@@ -344,11 +438,19 @@ func RenderLiveBar(state *LiveBarState) {
 			ui.Show(func() bool { return state.LauncherConnected.Get() }, func() {
 				ui.Button(func() string {
 					c := copyFor(state.Lang.Get())
+					if state.ExecStarting != nil && state.ExecStarting.Get() {
+						return c.ExecStarting
+					}
 					if state.ExecMode.Get() {
 						return c.SwitchToTutor
 					}
 					return c.SwitchToExec
+				}).Disabled(func() bool {
+					return state.ExecStarting != nil && state.ExecStarting.Get()
 				}).OnClick(func() {
+					if state.ExecStarting != nil && state.ExecStarting.Get() {
+						return
+					}
 					if state.ExecMode.Get() {
 						state.ConsentPending.Set(false)
 						if state.OnDisableExec != nil {
@@ -362,22 +464,45 @@ func RenderLiveBar(state *LiveBarState) {
 			ui.Spacer()
 		})
 
+		// Live AI reply transcript bubble so muted/text-only users always see model responses (Audit P0-7).
+		ui.Dynamic(func() {
+			if state.TranscriptText == nil {
+				return
+			}
+			txt := strings.TrimSpace(state.TranscriptText.Get())
+			if txt == "" {
+				return
+			}
+			c := copyFor(state.Lang.Get())
+			ui.Row().Style(transcriptBannerBox).Children(func() {
+				ui.Text(c.TranscriptPrefix+": "+txt).Style(transcriptTextStyle, s.Grow(1))
+				ui.Button(c.Cancel).OnClick(func() {
+					state.TranscriptText.Set("")
+				})
+			})
+		})
+
 		ui.Dynamic(func() {
 			if !state.ConsentPending.Get() || state.ExecMode.Get() {
 				return
 			}
 			c := copyFor(state.Lang.Get())
-			ui.Row().Style(issueBannerBox).Children(func() {
+			ui.Column().Style(issueBannerBox).Children(func() {
 				ui.Text(c.ExecConsentPrompt).Style(issueTitleStyle)
-				ui.Spacer()
-				ui.Button(c.ExecConsentCancel).OnClick(func() {
-					state.ConsentPending.Set(false)
-				})
-				ui.PrimaryButton(c.ExecConsentConfirm).OnClick(func() {
-					state.ConsentPending.Set(false)
-					if state.OnConfirmEnableExec != nil {
-						state.OnConfirmEnableExec()
-					}
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+					ui.Spacer()
+					ui.Button(c.ExecConsentCancel).OnClick(func() {
+						state.ConsentPending.Set(false)
+					})
+					ui.PrimaryButton(c.ExecConsentConfirm).OnClick(func() {
+						state.ConsentPending.Set(false)
+						if state.ExecStarting != nil {
+							state.ExecStarting.Set(true)
+						}
+						if state.OnConfirmEnableExec != nil {
+							state.OnConfirmEnableExec()
+						}
+					})
 				})
 			})
 		})
@@ -387,9 +512,8 @@ func RenderLiveBar(state *LiveBarState) {
 			if hint == "" || state.ConsentPending.Get() {
 				return
 			}
-			ui.Row().Style(issueBannerBox).Children(func() {
-				ui.Text(hint).Style(issueTitleStyle)
-				ui.Spacer()
+			ui.Row().Style(issueBannerBox, s.Align(s.Center)).Children(func() {
+				ui.Text(hint).Style(issueTitleStyle, s.Grow(1))
 				ui.Button(copyFor(state.Lang.Get()).Cancel).OnClick(func() {
 					state.ExecStatusHint.Set("")
 				})
@@ -402,25 +526,31 @@ func RenderLiveBar(state *LiveBarState) {
 				return
 			}
 			langStr := string(state.Lang.Get())
-			ui.Row().Style(issueBannerBox).Children(func() {
+			// Two-row vertical banner guarantees zero horizontal button clipping in EN/ZH and surfaces Issue.Summary (Audit P1-6).
+			ui.Column().Style(issueBannerBox).Children(func() {
 				ui.Text(iss.Title(langStr)).Style(issueTitleStyle)
-				ui.Spacer()
-				for _, act := range iss.Actions {
-					action := act
-					if action.Primary {
-						ui.PrimaryButton(action.Label(langStr)).OnClick(func() {
-							if state.OnIssueAction != nil {
-								state.OnIssueAction(action.Kind)
-							}
-						})
-					} else {
-						ui.Button(action.Label(langStr)).OnClick(func() {
-							if state.OnIssueAction != nil {
-								state.OnIssueAction(action.Kind)
-							}
-						})
-					}
+				if summary := strings.TrimSpace(iss.Summary(langStr)); summary != "" {
+					ui.Text(summary).Style(issueSummaryStyle)
 				}
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
+					ui.Spacer()
+					for _, act := range iss.Actions {
+						action := act
+						if action.Primary {
+							ui.PrimaryButton(action.Label(langStr)).OnClick(func() {
+								if state.OnIssueAction != nil {
+									state.OnIssueAction(action.Kind)
+								}
+							})
+						} else {
+							ui.Button(action.Label(langStr)).OnClick(func() {
+								if state.OnIssueAction != nil {
+									state.OnIssueAction(action.Kind)
+								}
+							})
+						}
+					}
+				})
 			})
 		})
 	})

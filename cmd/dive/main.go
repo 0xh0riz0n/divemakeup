@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	langFlag := flag.String("lang", "zh", "UI language: zh or en")
+	langFlag := flag.String("lang", "", "Optional UI language override: zh or en (empty follows saved config)")
 	configFlag := flag.String("config", "", "Optional path to config.json")
 	afterTCCFlag := flag.Bool("after-tcc-restart", false, "Resume macOS onboarding after Screen Recording TCC relaunch (UI resume only)")
 	providerFlag := flag.String("provider", "", "Optional provider override: mock, qwen, or gemini")
@@ -52,8 +52,7 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	app := ui.NewDesktopAppWithOptions(ui.DesktopAppOptions{
-		Lang:                      ui.NormalizeLanguage(*langFlag),
+	opts := ui.DesktopAppOptions{
 		ConfigPath:                *configFlag,
 		AfterTCCRestart:           *afterTCCFlag,
 		ProviderOverride:          *providerFlag,
@@ -63,7 +62,12 @@ func main() {
 		LauncherTicketPath:        *launcherTicketFlag,
 		LauncherTicketPointer:     *launcherTicketPtrFlag,
 		Logger:                    logger,
-	})
+	}
+	if *langFlag != "" {
+		opts.Lang = ui.NormalizeLanguage(*langFlag)
+		opts.LangExplicit = true
+	}
+	app := ui.NewDesktopAppWithOptions(opts)
 	if err := app.Run(); err != nil {
 		logger.Error("dive desktop exited with error", "err", err)
 		os.Exit(1)

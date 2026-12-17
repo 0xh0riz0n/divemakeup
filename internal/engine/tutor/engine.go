@@ -249,21 +249,22 @@ type turnCostEstimator interface {
 // frozen SessionPolicy enforcement, four-pipeline StopCoordinator control, and immutable
 // sent-frame coordinate projection.
 type TutorEngine struct {
-	policy          config.SessionPolicy
-	provider        realtime.Provider
-	epochs          *domain.EpochController
-	state           *control.StateMachine
-	bus             *control.EventBus
-	stop            *control.StopCoordinator
-	budget          *control.SessionBudget
-	frames          *realtime.SentFrameRegistry
-	overlay         OverlaySink
-	audio           AudioSink
-	revisions       RevisionSource
-	exclusionHealth ExclusionHealthGate
-	callbacks       Callbacks
-	cancelTimeout   time.Duration
-	nowFn           func() time.Time
+	policy             config.SessionPolicy
+	provider           realtime.Provider
+	epochs             *domain.EpochController
+	state              *control.StateMachine
+	bus                *control.EventBus
+	stop               *control.StopCoordinator
+	budget             *control.SessionBudget
+	softWarningEmitted atomic.Bool
+	frames             *realtime.SentFrameRegistry
+	overlay            OverlaySink
+	audio              AudioSink
+	revisions          RevisionSource
+	exclusionHealth    ExclusionHealthGate
+	callbacks          Callbacks
+	cancelTimeout      time.Duration
+	nowFn              func() time.Time
 
 	mu                     sync.Mutex
 	lifecycle              lifecycleState
@@ -1203,6 +1204,10 @@ func (e *TutorEngine) handleUsageEvent(ev realtime.Event) {
 			Mode:   control.StopModeEndSession,
 			Detail: bErr.Error(),
 		})
+		return
+	}
+	if e.budget.Snapshot().SoftCostWarning && e.softWarningEmitted.CompareAndSwap(false, true) {
+		e.emitWarning("budget_soft_warning", "session estimated spend reached soft warning threshold")
 	}
 }
 

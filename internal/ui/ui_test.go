@@ -29,9 +29,12 @@ func TestLiveBarHoldToTalkSharedLanguageAndStopNotification(t *testing.T) {
 	tester := mygoui.NewTester(func() { RenderLiveBar(lb) }, 560, 80)
 	defer tester.Close()
 
-	// Single-window button MUST honestly show disabled "Soon" copy in ZH and stay false.
-	if _, ok := tester.Find("单窗(敬请期待)"); !ok {
-		t.Fatal("expected honest disabled single-window Soon button in ZH")
+	// Audit P1-3 / P0-10: Dead permanently-disabled "Window (Soon)" placeholder is removed; Hide button exists.
+	if _, ok := tester.Find("单窗(敬请期待)"); ok {
+		t.Fatal("dead single-window placeholder button must not clutter LiveBar")
+	}
+	if _, ok := tester.Find("隐藏"); !ok {
+		t.Fatal("expected Hide LiveBar button in ZH")
 	}
 
 	// True hold-to-talk via Press / Release.
@@ -67,8 +70,11 @@ func TestLiveBarHoldToTalkSharedLanguageAndStopNotification(t *testing.T) {
 	if lb.Lang.Get() != LangEN || qi.Lang.Get() != LangEN {
 		t.Fatalf("expected shared LangEN, got lb=%s qi=%s", lb.Lang.Get(), qi.Lang.Get())
 	}
-	if _, ok := tester.Find("Window (Soon)"); !ok {
-		t.Fatal("expected honest disabled single-window Soon button in EN")
+	if _, ok := tester.Find("Window (Soon)"); ok {
+		t.Fatal("dead single-window placeholder button must not clutter LiveBar in EN")
+	}
+	if _, ok := tester.Find("Hide"); !ok {
+		t.Fatal("expected Hide LiveBar button in EN")
 	}
 
 	// Activate listening again, then click Stop -> MUST invoke OnAbortPTT + OnStop

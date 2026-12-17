@@ -39,6 +39,7 @@ type OverlayStore struct {
 	nextAutoID          int
 	selfPollutionMarker bool
 	sharingActive       bool
+	reduceMotion        bool
 
 	subMu  sync.Mutex
 	nextID uint64
@@ -258,6 +259,25 @@ func (o *OverlayStore) SharingActive() bool {
 	return active
 }
 
+// SetReduceMotion updates the app-level ReduceMotion preference honored alongside OS ReduceMotion (Audit P1-3).
+func (o *OverlayStore) SetReduceMotion(reduce bool) {
+	o.mu.Lock()
+	changed := o.reduceMotion != reduce
+	o.reduceMotion = reduce
+	o.mu.Unlock()
+	if changed {
+		o.notifySubscribers()
+	}
+}
+
+// ReduceMotion reports whether app-level ReduceMotion is enabled on this overlay surface.
+func (o *OverlayStore) ReduceMotion() bool {
+	o.mu.RLock()
+	v := o.reduceMotion
+	o.mu.RUnlock()
+	return v
+}
+
 // ShouldShow reports whether this overlay currently has anything visible to render
 // (active screen sharing border, one or more vector annotations, or self-pollution marker).
 func (o *OverlayStore) ShouldShow() bool {
@@ -386,7 +406,7 @@ func RenderOverlay(store *OverlayStore) {
 		if store.SharingActive() || marker || len(items) > 0 {
 			PaintOverlayBorder(p, r)
 		}
-		PaintAnnotations(p, r, items, p.ReduceMotion())
+		PaintAnnotations(p, r, items, p.ReduceMotion() || store.ReduceMotion())
 	})
 
 	unsub := store.Subscribe(func() {

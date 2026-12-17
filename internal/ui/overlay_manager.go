@@ -42,7 +42,20 @@ type OverlayManager struct {
 	targetRevision  uint64
 	enableMarker    bool
 	sharingActive   bool
+	authorizedIDs   map[string]struct{}
+	reduceMotion    bool
 	bindings        map[string]*displayBinding
+}
+
+func (m *OverlayManager) isDisplaySharingLocked(displayID string) bool {
+	if !m.sharingActive {
+		return false
+	}
+	if len(m.authorizedIDs) == 0 {
+		return true
+	}
+	_, ok := m.authorizedIDs[displayID]
+	return ok
 }
 
 // NewOverlayManager creates an OverlayManager initialized to initialEpoch (minimum 1).
@@ -108,7 +121,10 @@ func (m *OverlayManager) BindDisplay(displayID string, logicalSize domain.Size, 
 			m.displayRevision++
 		}
 		store := NewOverlayStore(m.epoch, m.enableMarker)
-		if m.sharingActive {
+		if m.reduceMotion {
+			store.SetReduceMotion(true)
+		}
+		if m.isDisplaySharingLocked(id) {
 			store.SetSharingActive(true)
 		}
 		m.bindings[id] = &displayBinding{
@@ -205,7 +221,10 @@ func (m *OverlayManager) UpdateDisplays(displays []tutor.OverlayGeometry, newEpo
 			existing.geom = next
 		} else {
 			store := NewOverlayStore(curEpoch, m.enableMarker)
-			if m.sharingActive {
+			if m.reduceMotion {
+				store.SetReduceMotion(true)
+			}
+			if m.isDisplaySharingLocked(id) {
 				store.SetSharingActive(true)
 			}
 			m.bindings[id] = &displayBinding{
@@ -384,15 +403,48 @@ func (m *OverlayManager) clearAllStoresQuietLocked(targetEpoch uint64) []*Overla
 // SetSharingActive toggles the active live screen sharing state across all bound display
 // overlays (and any displays bound subsequently), driving on-demand overlay Show/Hide.
 func (m *OverlayManager) SetSharingActive(active bool) {
+	m.SetSharingActiveDisplays(active, nil)
+}
+
+// SetSharingActiveDisplays toggles active live screen sharing borders strictly on authorizedIDs
+// when active==true and len(authorizedIDs)>0 so unauthorized secondary monitors never light up
+// a misleading sharing border (Audit P1-8). When active==false, all displays are cleared.
+func (m *OverlayManager) SetSharingActiveDisplays(active bool, authorizedIDs []string) {
+	var authSet map[string]struct{}
+	if active && len(authorizedIDs) > 0 {
+		authSet = make(map[string]struct{}, len(authorizedIDs))
+		for _, id := range authorizedIDs {
+			authSet[id] = struct{}{}
+		}
+	}
+	type pair struct {
+		store  *OverlayStore
+		active bool
+	}
 	m.mu.Lock()
 	m.sharingActive = active
+	m.authorizedIDs = authSet
+	pairs := make([]pair, 0, len(m.bindings))
+	for id, b := range m.bindings {
+		pairs = append(pairs, pair{store: b.store, active: m.isDisplaySharingLocked(id)})
+	}
+	m.mu.Unlock()
+	for _, p := range pairs {
+		p.store.SetSharingActive(p.active)
+	}
+}
+
+// SetReduceMotion propagates the user's Settings ReduceMotion preference to all bound and future overlays (Audit P1-3).
+func (m *OverlayManager) SetReduceMotion(reduce bool) {
+	m.mu.Lock()
+	m.reduceMotion = reduce
 	stores := make([]*OverlayStore, 0, len(m.bindings))
 	for _, b := range m.bindings {
 		stores = append(stores, b.store)
 	}
 	m.mu.Unlock()
 	for _, st := range stores {
-		st.SetSharingActive(active)
+		st.SetReduceMotion(reduce)
 	}
 }
 

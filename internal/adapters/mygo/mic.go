@@ -50,6 +50,7 @@ type MicOptions struct {
 	MaxDuration   time.Duration // Optional safety ceiling for global toggle-to-talk (0 = unlimited).
 	HighPass      bool          // Optional gentle DC/rumble high-pass filter in Recorder.
 	OnMaxDuration func(epoch uint64)
+	OnError       func(err error)      // Invoked asynchronously on capture device disconnect/failure (Audit P1-4).
 	Backend       audiocapture.Backend // Optional injection for deterministic CI FakeBackend tests.
 }
 
@@ -194,12 +195,31 @@ func NewMicCapturer(opts MicOptions) (*MicCapturer, error) {
 		HighPass:      opts.HighPass,
 		Backend:       opts.Backend,
 		OnSamples:     mc.onSamples,
+		OnError:       mc.onRecorderError,
 	})
 	if err != nil {
 		return nil, err
 	}
 	mc.rec = rec
 	return mc, nil
+}
+
+// onRecorderError propagates asynchronous OS audio device failures (e.g. headset unplugged
+// or WASAPI AUDCLNT_E_DEVICE_INVALIDATED) without blocking the recorder thread (Audit P1-4).
+func (m *MicCapturer) onRecorderError(err error) {
+	if err == nil || m.closed.Load() {
+		return
+	}
+	m.aborted.Store(true)
+	m.activeEpoch.Store(0)
+	if m.opts.OnError != nil {
+		cb := m.opts.OnError
+		m.notifyWg.Add(1)
+		go func() {
+			defer m.notifyWg.Done()
+			cb(err)
+		}()
+	}
 }
 
 // onSamples runs synchronously on Recorder's capture goroutine.

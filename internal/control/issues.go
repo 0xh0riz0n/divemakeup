@@ -183,7 +183,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "Screen Recording Permission Required",
 			SummaryZH:  "M1 只读教学模式仅申请屏幕录制权限以观察画面，不会申请辅助功能或键鼠控制权限。您也可以先使用离线沙盒。",
 			SummaryEN:  "Read-only Tutor mode requests Screen Recording only (never Accessibility or input control). You can also practice in the offline sandbox first.",
-			Actions:    []IssueAction{makeAction(ActionOpenScreenSettings, true), makeAction(ActionRecheckPermissions, false), makeAction(ActionTryOfflineSandbox, false)},
+			Actions:    []IssueAction{makeAction(ActionOpenScreenSettings, true), makeAction(ActionRecheckPermissions, false), makeAction(ActionTryOfflineSandbox, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueScreenPermissionRestartNeeded:
@@ -194,7 +194,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "Restart Dive Makeup to Apply Permission",
 			SummaryZH:  "macOS 屏幕录制权限通常在重新启动应用后才生效。点击下方重启后将自动回到当前引导步骤。",
 			SummaryEN:  "macOS Screen Recording access usually takes effect after relaunching the app. Dive Makeup will resume this step automatically after restart.",
-			Actions:    []IssueAction{makeAction(ActionRestartAfterTCC, true), makeAction(ActionRecheckPermissions, false)},
+			Actions:    []IssueAction{makeAction(ActionRestartAfterTCC, true), makeAction(ActionRecheckPermissions, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueMicPermissionDenied:
@@ -216,7 +216,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "API Key Not Configured",
 			SummaryZH:  "请在设置中将您的 API Key 安全写入系统凭据库（永不写入 config.json），或先使用离线沙盒体验。",
 			SummaryEN:  "Save your API key in Settings (stored securely in your OS credential store, never in config.json), or try the offline sandbox.",
-			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionTryOfflineSandbox, false)},
+			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionTryOfflineSandbox, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueAPIKeyRejected:
@@ -227,18 +227,18 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "Provider Authentication Failed",
 			SummaryZH:  "上游服务拒绝了当前凭据或访问权限。出于安全保护未显示原始响应，请在设置中重新保存密钥或切换提供方。",
 			SummaryEN:  "The upstream provider rejected the current credentials or permissions. Raw upstream payloads are redacted; re-save your key in Settings or switch providers.",
-			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionSwitchProvider, false), makeAction(ActionTryOfflineSandbox, false)},
+			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionSwitchProvider, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueWorkspaceIDRequired:
 		return Issue{
 			Code:       code,
 			Severity:   IssueSeverityWarning,
-			TitleZH:    "Qwen3.8 需要填写有效的 Workspace ID",
-			TitleEN:    "Valid Workspace ID Required for Qwen3.8",
-			SummaryZH:  "qwen3.8-omni-flash-realtime 使用专属空间域名，请在设置中填写合规的单段 DNS 标签 Workspace ID（仅限 cn / intl 区域）。",
-			SummaryEN:  "qwen3.8-omni-flash-realtime requires a workspace-bound MaaS endpoint. Enter a valid single-label DNS Workspace ID in Settings (cn or intl region).",
-			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionSwitchProvider, false)},
+			TitleZH:    "Qwen3.8 Workspace ID 格式无效",
+			TitleEN:    "Invalid Qwen3.8 Workspace ID",
+			SummaryZH:  "如使用专属空间，请填写单段 DNS 标签 Workspace ID（仅限 cn / intl 区域）；标准 API Key 可留空使用官方公共节点。",
+			SummaryEN:  "Enter a valid single-label DNS Workspace ID for dedicated MaaS endpoints (cn/intl), or leave empty for the standard DashScope endpoint.",
+			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueSecretStoreUnavailable:
@@ -260,7 +260,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "No Authorized Display Selected",
 			SummaryZH:  "当前没有有效授权的显示器（或原锁定屏幕已断开），屏幕共享已安全停止。请在设置中重新勾选需要共享的屏幕。",
 			SummaryEN:  "No authorized display is currently available (or the pinned display was disconnected). Screen sharing stopped fail-closed; re-select a display in Settings.",
-			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionTryOfflineSandbox, false)},
+			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionTryOfflineSandbox, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueSensitiveWindowPaused:
@@ -271,7 +271,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "Paused for Sensitive Window or Secure Input",
 			SummaryZH:  "检测到密码管理器、系统认证/锁屏、安全输入或受保护终端，画面与麦克风采集已立即暂停。切回普通窗口后可手动继续。",
 			SummaryEN:  "A password manager, OS auth/lock screen, secure input field, or protected terminal was detected. Screen and microphone capture paused immediately.",
-			Actions:    []IssueAction{makeAction(ActionResumeWhenSafe, true), makeAction(ActionEndSession, false)},
+			Actions:    []IssueAction{makeAction(ActionResumeWhenSafe, true), makeAction(ActionEndSession, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueSelfPollutionDetected:
@@ -282,7 +282,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "Own-Window Exclusion Failed — Upload Blocked",
 			SummaryZH:  "检测到 Dive Makeup 自身悬浮窗未能被捕获排除或存在自污染泄漏，已 fail-closed 阻断全部外发画面。请结束并重建会话。",
 			SummaryEN:  "Dive Makeup detected own-window capture exclusion failure or self-pollution leakage and blocked all outbound frames fail-closed. Restart the session to re-verify.",
-			Actions:    []IssueAction{makeAction(ActionEndSession, true), makeAction(ActionRetrySession, false)},
+			Actions:    []IssueAction{makeAction(ActionEndSession, true), makeAction(ActionRetrySession, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueExclusionDegraded:
@@ -304,7 +304,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "Realtime Connection Disconnected",
 			SummaryZH:  "与云端实时服务的网络连接中断或握手超时。请检查网络后重试，或切换至离线沙盒。",
 			SummaryEN:  "The realtime connection dropped or timed out. Check your network connection and retry, or switch to the offline sandbox.",
-			Actions:    []IssueAction{makeAction(ActionRetrySession, true), makeAction(ActionSwitchProvider, false), makeAction(ActionTryOfflineSandbox, false)},
+			Actions:    []IssueAction{makeAction(ActionRetrySession, true), makeAction(ActionSwitchProvider, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueBudgetSoftWarning:
@@ -326,7 +326,7 @@ func NewIssue(code IssueCode) Issue {
 			TitleEN:    "Session Hard Budget or Duration Limit Reached",
 			SummaryZH:  "为防止 BYOK 费用失控，会话已按您设置的硬上限自动停止。可在设置中调整上限后重新启动会话。",
 			SummaryEN:  "To protect your BYOK spend, the session stopped automatically at your configured hard limit. Adjust limits in Settings before starting a new session.",
-			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionEndSession, false)},
+			Actions:    []IssueAction{makeAction(ActionOpenSettings, true), makeAction(ActionEndSession, false), makeAction(ActionDismiss, false)},
 			OccurredAt: now,
 		}
 	case IssueHotkeyUnavailable:
@@ -335,9 +335,9 @@ func NewIssue(code IssueCode) Issue {
 			Severity:   IssueSeverityWarning,
 			TitleZH:    "全局快捷键注册失败或已被占用",
 			TitleEN:    "Global Hotkey Unavailable or In Use",
-			SummaryZH:  "系统全局快捷键可能被其他应用占用。您仍可直接点击悬浮栏按钮或托盘菜单操作，也可在设置中调整。",
-			SummaryEN:  "The global shortcut could not be registered (it may already be in use by another app). LiveBar buttons and the tray menu remain fully available.",
-			Actions:    []IssueAction{makeAction(ActionDismiss, true), makeAction(ActionOpenSettings, false)},
+			SummaryZH:  "系统全局快捷键（切换录音 CmdOrCtrl+Shift+Space / 紧急停止 CmdOrCtrl+Alt+Shift+E）可能被其他应用占用；您仍可随时通过悬浮控制栏或托盘菜单操作。",
+			SummaryEN:  "A global shortcut (Toggle Voice CmdOrCtrl+Shift+Space / Emergency Stop CmdOrCtrl+Alt+Shift+E) may already be in use. LiveBar buttons and the tray menu remain fully available.",
+			Actions:    []IssueAction{makeAction(ActionDismiss, true)},
 			OccurredAt: now,
 		}
 	case IssueTogglePTTTimeout:
@@ -403,7 +403,9 @@ func ClassifyError(err error) Issue {
 		return NewIssue(IssueNoAuthorizedDisplay)
 	case strings.Contains(msg, "workspace_id") || strings.Contains(msg, "workspace id"):
 		return NewIssue(IssueWorkspaceIDRequired)
-	case strings.Contains(msg, "secret store unsupported") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential store"):
+	case strings.Contains(msg, "secret store unsupported") || strings.Contains(msg, "keychain") ||
+		strings.Contains(msg, "credential store") || strings.Contains(msg, "credential manager") ||
+		strings.Contains(msg, "secitem") || strings.Contains(msg, "errsec"):
 		return NewIssue(IssueSecretStoreUnavailable)
 	case strings.Contains(msg, "secret not found") || strings.Contains(msg, "api key missing") || strings.Contains(msg, "missing api key"):
 		return NewIssue(IssueAPIKeyMissing)
@@ -414,12 +416,26 @@ func ClassifyError(err error) Issue {
 		return NewIssue(IssueAPIKeyRejected)
 	case strings.Contains(msg, "screen recording") || strings.Contains(msg, "screen_recording") || strings.Contains(msg, "tcc"):
 		return NewIssue(IssueScreenPermissionRequired)
-	case strings.Contains(msg, "microphone") || strings.Contains(msg, "mic denied"):
+	case strings.Contains(msg, "microphone") || strings.Contains(msg, "mic denied") ||
+		strings.Contains(msg, "audiocapture") || strings.Contains(msg, "audio input") ||
+		strings.Contains(msg, "no audio") || strings.Contains(msg, "device_invalidated") ||
+		strings.Contains(msg, "iaudiocaptureclient"):
 		return NewIssue(IssueMicPermissionDenied)
 	case strings.Contains(msg, "hotkey") || strings.Contains(msg, "shortcut"):
 		return NewIssue(IssueHotkeyUnavailable)
 	case strings.Contains(msg, "budget") || strings.Contains(msg, "hard limit"):
 		return NewIssue(IssueBudgetHardLimitReached)
+	case strings.Contains(msg, "turn already in progress") || strings.Contains(msg, "reauth in progress"):
+		return Issue{
+			Code:       IssueReauthorizationRequired,
+			Severity:   IssueSeverityInfo,
+			TitleZH:    "上一轮仍在处理中，请稍候或先点击打断",
+			TitleEN:    "Previous Turn Still Running — Wait or Pause First",
+			SummaryZH:  "当前回答或配置切换正在进行中，请稍等片刻或先点击「打断」再发送新提问。",
+			SummaryEN:  "The current reply or settings transition is still in progress. Wait a moment or click Pause before sending a new prompt.",
+			Actions:    []IssueAction{makeAction(ActionDismiss, true)},
+			OccurredAt: time.Now(),
+		}
 	default:
 		return NewIssue(IssueNetworkDisconnected)
 	}

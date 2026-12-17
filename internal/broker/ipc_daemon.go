@@ -219,6 +219,15 @@ func (d *Daemon) Server() *ipc.Server { return d.server }
 // LauncherConnected reports whether the bootstrapped RoleLauncher has authenticated at least once (Codex P1-16).
 func (d *Daemon) LauncherConnected() bool { return d.launcherConnected.Load() }
 
+func sameOSDir(a, b string) bool {
+	ca := filepath.Clean(a)
+	cb := filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
 // RegisterLauncherBootstrap registers the sole verified parent launcher using an out-of-band
 // inherited-pipe secret (zero disk bootstrap ticket — Codex P0-1 & P0-03 exact basename check).
 func (d *Daemon) RegisterLauncherBootstrap(boot ipc.LauncherBootstrap, secret []byte) error {
@@ -231,7 +240,7 @@ func (d *Daemon) RegisterLauncherBootstrap(boot ipc.LauncherBootstrap, secret []
 	if err != nil {
 		return fmt.Errorf("broker: invalid launcher binary: %w", err)
 	}
-	if d.allowedBinDir != "" && filepath.Clean(filepath.Dir(canonBin)) != d.allowedBinDir {
+	if d.allowedBinDir != "" && !sameOSDir(filepath.Dir(canonBin), d.allowedBinDir) {
 		return errors.New("broker: launcher binary outside trusted directory")
 	}
 	// Codex P0-03: enforce exact launcher executable basename so sibling binaries cannot impersonate RoleLauncher.
@@ -764,7 +773,7 @@ func (d *Daemon) handleProvisionPeer(req ipc.ProvisionPeerRequest) (ipc.Provisio
 	if err != nil {
 		return ipc.ProvisionPeerResponse{}, fmt.Errorf("broker: reject untrusted peer binary: %w", err)
 	}
-	if filepath.Clean(filepath.Dir(canonBin)) != d.allowedBinDir {
+	if !sameOSDir(filepath.Dir(canonBin), d.allowedBinDir) {
 		return ipc.ProvisionPeerResponse{}, errors.New("broker: peer binary outside trusted sibling directory")
 	}
 	actualBase := filepath.Base(canonBin)

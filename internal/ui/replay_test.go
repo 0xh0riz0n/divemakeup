@@ -63,7 +63,7 @@ func TestReplayStoreAndCaptureExclusionFailClosed(t *testing.T) {
 	// Confirmed sharing suspension allows safe local Replay viewing with banner intact.
 	uiSt.OnSuspendSharing = func(reason string) bool { return true }
 	uiSt.RefreshFromStore()
-	if projected != 1 || uiSt.StepCounter.Get() != "Step 1 / 2" {
+	if projected != 1 || uiSt.StepCounter.Get() != "1 / 2" {
 		t.Fatalf("expected safe replay after confirmed sharing suspension: projected=%d counter=%q", projected, uiSt.StepCounter.Get())
 	}
 
@@ -71,8 +71,8 @@ func TestReplayStoreAndCaptureExclusionFailClosed(t *testing.T) {
 	uiSt.ExclusionVerifier = func() bool { return true }
 	st.Next()
 	uiSt.RefreshFromStore()
-	if uiSt.StepCounter.Get() != "Step 2 / 2" {
-		t.Fatalf("expected Step 2 / 2, got %q", uiSt.StepCounter.Get())
+	if uiSt.StepCounter.Get() != "2 / 2" {
+		t.Fatalf("expected 2 / 2, got %q", uiSt.StepCounter.Get())
 	}
 	if uiSt.ExclusionBanner.Get() != "" {
 		t.Fatalf("expected cleared exclusion banner, got %q", uiSt.ExclusionBanner.Get())

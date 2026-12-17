@@ -297,7 +297,10 @@ func (r *darwinRunner) Run(ctx context.Context, emit func(rawInputEvent), report
 	defer r.syms.cfRunLoopRemoveSource(rl, src, r.syms.modeCommon)
 	r.syms.cgEventTapEnable(tapPort, true)
 
-	if !r.syms.cgEventTapIsEnabled(tapPort) || !r.syms.hasListenEventAccess() {
+	if err := r.syms.checkExecutionAccess(); err != nil {
+		return err
+	}
+	if !r.syms.cgEventTapIsEnabled(tapPort) {
 		return ErrTapPermissionDenied
 	}
 
@@ -312,24 +315,32 @@ func (r *darwinRunner) Run(ctx context.Context, emit func(rawInputEvent), report
 			report(monitorStatus{LoopAlive: true, FaultReason: "darwin CGEventTap is no longer enabled"})
 			return fmt.Errorf("darwin takeover: CGEventTap became disabled")
 		}
-		if !r.syms.hasListenEventAccess() {
-			report(monitorStatus{LoopAlive: true, FaultReason: "darwin Input Monitoring / Accessibility permission not granted"})
-			return ErrTapPermissionDenied
+		if err := r.syms.checkExecutionAccess(); err != nil {
+			report(monitorStatus{LoopAlive: true, FaultReason: err.Error()})
+			return err
 		}
 		report(monitorStatus{LoopAlive: true, KeyboardMonitorValid: true, PointerMonitorValid: true})
 	}
 	return ctx.Err()
 }
 
-// hasListenEventAccess verifies explicit macOS Input Monitoring authorization (CGPreflightListenEventAccess)
-// fail-closed: missing symbols or explicit denial ALWAYS return false so CGEventTapCreate can never
-// silently appear healthy while dropping keyboard events (Codex P1-23).
+// checkExecutionAccess verifies BOTH macOS Input Monitoring (CGPreflightListenEventAccess)
+// AND Accessibility (AXIsProcessTrusted) fail-closed so controlled execution can never start
+// healthy while CGEventPost silently drops every click/keystroke (Audit P0-9, Codex P1-23).
+func (d *darwinTapSyms) checkExecutionAccess() error {
+	if d.cgPreflightListenEventAccess != nil && !d.cgPreflightListenEventAccess() {
+		return fmt.Errorf("%w: macos_input_monitoring_required", ErrTapPermissionDenied)
+	}
+	if d.axIsProcessTrusted != nil && !d.axIsProcessTrusted() {
+		return fmt.Errorf("%w: macos_accessibility_required", ErrTapPermissionDenied)
+	}
+	if d.cgPreflightListenEventAccess == nil && d.axIsProcessTrusted == nil {
+		return ErrTapPermissionDenied
+	}
+	return nil
+}
+
+// hasListenEventAccess reports whether both macOS takeover & injection permissions are granted.
 func (d *darwinTapSyms) hasListenEventAccess() bool {
-	if d.cgPreflightListenEventAccess != nil {
-		return d.cgPreflightListenEventAccess()
-	}
-	if d.axIsProcessTrusted != nil {
-		return d.axIsProcessTrusted()
-	}
-	return false
+	return d.checkExecutionAccess() == nil
 }

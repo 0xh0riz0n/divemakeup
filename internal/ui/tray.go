@@ -13,6 +13,7 @@ import (
 // TrayCallbacks wires localized system-tray menu choices back to the UI main thread.
 type TrayCallbacks struct {
 	OnShowLiveBar    func()
+	OnHideLiveBar    func()
 	OnStartLive      func()
 	OnTogglePTT      func()
 	OnInterrupt      func()
@@ -103,6 +104,15 @@ func BuildTrayMenu(lang Language, cb TrayCallbacks) *mygo.Menu {
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if cb.OnShowLiveBar != nil {
 					cb.OnShowLiveBar()
+				}
+			},
+		},
+		{
+			ID:    "hide_livebar",
+			Label: c.TrayHideLiveBar,
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				if cb.OnHideLiveBar != nil {
+					cb.OnHideLiveBar()
 				}
 			},
 		},

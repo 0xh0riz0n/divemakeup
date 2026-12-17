@@ -45,6 +45,65 @@ type SiblingBinaries struct {
 	MCP        string
 }
 
+func sameLauncherDir(a, b string) bool {
+	ca := filepath.Clean(a)
+	cb := filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
+type boundedStderrCapture struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func newBoundedStderrCapture(maxBytes int) *boundedStderrCapture {
+	return &boundedStderrCapture{max: maxBytes}
+}
+
+func (b *boundedStderrCapture) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	if rem := b.max - len(b.buf); rem > 0 {
+		if len(p) <= rem {
+			b.buf = append(b.buf, p...)
+		} else {
+			b.buf = append(b.buf, p[:rem]...)
+		}
+	}
+	b.mu.Unlock()
+	return len(p), nil
+}
+
+func (b *boundedStderrCapture) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
+
+// classifyBrokerExitCause translates dive-broker stderr diagnostics into a safe, secret-free
+// structured reason token so dive UI displays accurate bilingual guidance instead of swallowing
+// the failure cause (Audit P0-9).
+func classifyBrokerExitCause(stderrText string) string {
+	low := strings.ToLower(stderrText)
+	switch {
+	case strings.Contains(low, "macos_input_monitoring_required"):
+		return "macos_input_monitoring_required"
+	case strings.Contains(low, "macos_accessibility_required"):
+		return "macos_accessibility_required"
+	case strings.Contains(low, "os_execution_permission_required") || strings.Contains(low, "permission denied") || strings.Contains(low, "tap permission"):
+		return "os_execution_permission_required"
+	case strings.Contains(low, "store locked") || strings.Contains(low, "database is locked") || strings.Contains(low, "another instance"):
+		return "store_locked"
+	case strings.Contains(low, "reparse") || strings.Contains(low, "unsafe db path") || strings.Contains(low, "symlink"):
+		return "unsafe_db_path"
+	default:
+		return ""
+	}
+}
+
 func binName(base string) string {
 	if runtime.GOOS == "windows" {
 		return base + ".exe"
@@ -93,7 +152,7 @@ func DiscoverSiblingBinaries(binDir string) (SiblingBinaries, error) {
 			return "", fmt.Errorf("launcher: canonicalize sibling binary %s: %w", binName(base), err)
 		}
 		canon = filepath.Clean(canon)
-		if filepath.Clean(filepath.Dir(canon)) != resolvedDir {
+		if !sameLauncherDir(filepath.Dir(canon), resolvedDir) {
 			return "", fmt.Errorf("launcher: sibling binary %s escapes trusted directory", binName(base))
 		}
 		return canon, nil
@@ -272,16 +331,9 @@ func New(cfg Config) (*Orchestrator, error) {
 	ownRT := false
 	if rtDir == "" {
 		var mErr error
-		rtDir, mErr = os.MkdirTemp("", "dv-")
+		rtDir, mErr = createShortRuntimeDir()
 		if mErr != nil {
-			return nil, fmt.Errorf("launcher: create short runtime dir: %w", mErr)
-		}
-		if runtime.GOOS != "windows" && ipc.ValidateSocketPath(filepath.Join(rtDir, "b.sock")) != nil {
-			_ = os.RemoveAll(rtDir)
-			rtDir, mErr = os.MkdirTemp("/tmp", "dv-")
-			if mErr != nil {
-				return nil, fmt.Errorf("launcher: create fallback /tmp runtime dir: %w", mErr)
-			}
+			return nil, mErr
 		}
 		ownRT = true
 	} else {
@@ -575,7 +627,8 @@ func (o *Orchestrator) enableExecutionLocked(ctx context.Context) (ExecutionStat
 		"-launcher-stdin-bootstrap",
 	)
 	configureBackgroundCmd(brokerCmd)
-	brokerCmd.Stderr = os.Stderr
+	brokerStderr := newBoundedStderrCapture(4096)
+	brokerCmd.Stderr = io.MultiWriter(os.Stderr, brokerStderr)
 	stdinPipe, err := brokerCmd.StdinPipe()
 	if err != nil {
 		o.setModeIfGen(myGen, "tutor", "")
@@ -638,7 +691,7 @@ func (o *Orchestrator) enableExecutionLocked(ctx context.Context) (ExecutionStat
 	// 2. Dial dive-broker with bounded retry until socket is bound and mutually authenticated.
 	dialCtx, dialCancel := context.WithTimeout(ctx, brokerDialTimeout)
 	defer dialCancel()
-	brokerClient, err := o.dialBrokerWithRetry(dialCtx, brokerMP, launcherPrincipalID, bootSecret)
+	brokerClient, err := o.dialBrokerWithRetry(dialCtx, brokerMP, brokerStderr, launcherPrincipalID, bootSecret)
 	if err != nil {
 		return rollbackLocal(err)
 	}
@@ -790,7 +843,7 @@ func (o *Orchestrator) watchExecutionChildren(gen uint64, bc *ipc.Client, broker
 	_ = o.DisableExecution(context.Background(), reason)
 }
 
-func (o *Orchestrator) dialBrokerWithRetry(ctx context.Context, brokerMP *managedProc, principalID string, secret []byte) (*ipc.Client, error) {
+func (o *Orchestrator) dialBrokerWithRetry(ctx context.Context, brokerMP *managedProc, brokerStderr *boundedStderrCapture, principalID string, secret []byte) (*ipc.Client, error) {
 	var lastErr error
 	for {
 		c, err := ipc.Dial(ctx, o.brokerSocket, principalID, secret)
@@ -808,6 +861,11 @@ func (o *Orchestrator) dialBrokerWithRetry(ctx context.Context, brokerMP *manage
 		}
 		select {
 		case exitErr := <-brokerMP.done:
+			if brokerStderr != nil {
+				if cause := classifyBrokerExitCause(brokerStderr.String()); cause != "" {
+					return nil, fmt.Errorf("launcher: dive-broker exited during startup (%s): %v", cause, exitErr)
+				}
+			}
 			return nil, fmt.Errorf("launcher: dive-broker exited during startup: %v (last dial err: %v)", exitErr, lastErr)
 		case <-ctx.Done():
 			return nil, fmt.Errorf("launcher: timed out connecting to dive-broker: %w (last err: %v)", ctx.Err(), lastErr)

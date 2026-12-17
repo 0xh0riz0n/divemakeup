@@ -183,6 +183,41 @@ func (m *OnboardingMachine) BeginTCCRestart(goos string) (allowed bool, issue *I
 	return true, nil
 }
 
+// BeginManualTCCRestart prepares persisted state for an explicit user-clicked "Restart to Apply"
+// action on macOS. Unlike BeginTCCRestart (which caps automated relaunch prompts at MaxAutoTCCRestarts),
+// an explicit user button click is never permanently locked out if the user restarted before toggling
+// the System Settings switch and now wants to apply the granted permission (Audit P0-1, P1-2).
+func (m *OnboardingMachine) BeginManualTCCRestart(goos string) bool {
+	if strings.ToLower(strings.TrimSpace(goos)) != "darwin" {
+		return false
+	}
+	m.state.Step = OnboardingStepPermissions
+	m.state.PendingTCCRestart = true
+	m.state.TCCRestartCount++
+	m.state.TCCRestartRequestedAtUnix = m.nowFn().UTC().Unix()
+	m.state.Funnel.TCCRestartsInitiated++
+	return true
+}
+
+// GoBack transitions cleanly to the previous onboarding step when possible (Audit P1-6).
+func (m *OnboardingMachine) GoBack() OnboardingStep {
+	switch m.state.Step {
+	case OnboardingStepPermissions:
+		m.state.Step = OnboardingStepWelcome
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepProviderSetup:
+		m.state.Step = OnboardingStepPermissions
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepPractice:
+		m.state.Step = OnboardingStepProviderSetup
+		m.state.Funnel.StepTransitions++
+	case OnboardingStepComplete:
+		m.state.Step = OnboardingStepPractice
+		m.state.Funnel.StepTransitions++
+	}
+	return m.state.Step
+}
+
 // RollbackState restores a previously captured state snapshot (e.g. when atomic persistence fails).
 func (m *OnboardingMachine) RollbackState(prev OnboardingState) {
 	m.state = prev.Clone()

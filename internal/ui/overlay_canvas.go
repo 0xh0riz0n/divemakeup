@@ -87,6 +87,8 @@ func paintCircle(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col 
 	r := float32(item.Radius)
 
 	ring := (&ui.Path{}).Circle(cx, cy, r)
+	// Crisp dark outer contrast rim so annotations remain legible on bright/same-hue apps (Audit P2-4).
+	p.StrokePath(ring, overlayStrokeWidth+2.5, s.RGBA(15, 23, 42, 0.55))
 	p.StrokePath(ring, overlayHaloWidth, col.Alpha(0.22))
 	p.StrokePath(ring, overlayStrokeWidth, col.Alpha(0.95))
 
@@ -243,6 +245,9 @@ func cardGeometry(bounds ui.Rect, anchor domain.Point, textW, textH float32, pla
 	if textH <= 0 {
 		textH = 18
 	}
+	if textH > 180 {
+		textH = 180
+	}
 
 	cardW := textW + padX*2 + accentW
 	cardH := textH + padY*2
@@ -257,6 +262,17 @@ func cardGeometry(bounds ui.Rect, anchor domain.Point, textW, textH float32, pla
 		}
 		if x < bounds.X+4 {
 			x = bounds.X + 4
+		}
+		// Gently avoid overlapping the top-center floating LiveBar strip on wide desktops (Audit P2-4).
+		if bounds.W >= 900 && bounds.H >= 500 {
+			barLeft := bounds.X + (bounds.W-740)/2 - 8
+			barRight := barLeft + 756
+			barBottom := bounds.Y + 124
+			if x+cardW > barLeft && x < barRight && y < barBottom && y+cardH > bounds.Y {
+				if barBottom+cardH <= bounds.Y+bounds.H-4 {
+					y = barBottom + 6
+				}
+			}
 		}
 		if y+cardH > bounds.Y+bounds.H-4 {
 			y = bounds.Y + bounds.H - cardH - 4

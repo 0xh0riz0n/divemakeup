@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 
@@ -13,9 +14,13 @@ import (
 // SecretStore adapts MyGo's OS-backed credential store (macOS Keychain, Windows Credential
 // Manager, Linux Secret Service) behind config.SecretStore using an explicit, stable service ID
 // so credentials never drift between dev builds and packaged releases.
+// It caches ONLY non-sensitive key existence booleans to avoid repeated macOS Keychain prompts
+// when UI surfaces poll Has(); raw secret bytes are NEVER cached in memory (Audit P1-5).
 type SecretStore struct {
 	serviceID string
 	store     mygo.SecretsModule
+	cacheMu   sync.RWMutex
+	hasCache  map[config.SecretKey]bool
 }
 
 var _ config.SecretStore = (*SecretStore)(nil)
@@ -42,7 +47,23 @@ func NewSecretStore(serviceID string) *SecretStore {
 	return &SecretStore{
 		serviceID: id,
 		store:     mygo.Secrets.Service(id),
+		hasCache:  make(map[config.SecretKey]bool, 4),
 	}
+}
+
+func (s *SecretStore) setHasCache(key config.SecretKey, exists bool) {
+	s.cacheMu.Lock()
+	if s.hasCache == nil {
+		s.hasCache = make(map[config.SecretKey]bool, 4)
+	}
+	s.hasCache[key] = exists
+	s.cacheMu.Unlock()
+}
+
+func (s *SecretStore) clearHasCache(key config.SecretKey) {
+	s.cacheMu.Lock()
+	delete(s.hasCache, key)
+	s.cacheMu.Unlock()
 }
 
 // ServiceID returns the stable OS credential store service name.
@@ -56,13 +77,20 @@ func (s *SecretStore) Get(key config.SecretKey) ([]byte, error) {
 	}
 	val, err := s.store.Get(string(key))
 	if err != nil {
-		return nil, mapSecretErr("get", key, err)
+		mapped := mapSecretErr("get", key, err)
+		if errors.Is(mapped, config.ErrSecretNotFound) {
+			s.setHasCache(key, false)
+		}
+		return nil, mapped
 	}
+	s.setHasCache(key, len(val) > 0)
 	return val, nil
 }
 
 // Set stores value under an allowlisted key in the OS credential store.
 // Empty values delete the slot cleanly; values exceeding config.MaxSecretSize fail closed.
+// Never destructively deletes an existing credential on Set failure (Codex P2-5); users can
+// explicitly clear a mismatched Keychain ACL item via Delete / "Clear Key".
 func (s *SecretStore) Set(key config.SecretKey, value []byte) error {
 	if err := config.ValidateSecretKey(key); err != nil {
 		return err
@@ -74,24 +102,45 @@ func (s *SecretStore) Set(key config.SecretKey, value []byte) error {
 		return config.ErrSecretTooLarge
 	}
 	if err := s.store.Set(string(key), value); err != nil {
+		s.clearHasCache(key)
 		return mapSecretErr("set", key, err)
 	}
+	s.setHasCache(key, true)
 	return nil
 }
 
 // Delete removes the secret stored under an allowlisted key.
+// Deleting an already-absent key succeeds idempotently so UI Clear Key never shows a spurious error.
 func (s *SecretStore) Delete(key config.SecretKey) error {
 	if err := config.ValidateSecretKey(key); err != nil {
 		return err
 	}
 	if err := s.store.Delete(string(key)); err != nil {
-		return mapSecretErr("delete", key, err)
+		mapped := mapSecretErr("delete", key, err)
+		if errors.Is(mapped, config.ErrSecretNotFound) {
+			s.setHasCache(key, false)
+			return nil
+		}
+		s.clearHasCache(key)
+		return mapped
 	}
+	s.setHasCache(key, false)
 	return nil
 }
 
-// Has checks whether a secret exists under key and immediately zeroes any fetched bytes in memory.
+// Has checks whether a secret exists under key, using the non-sensitive existence cache first
+// and immediately zeroing any fetched bytes when querying the OS store.
 func (s *SecretStore) Has(key config.SecretKey) (bool, error) {
+	if err := config.ValidateSecretKey(key); err != nil {
+		return false, err
+	}
+	s.cacheMu.RLock()
+	if exists, ok := s.hasCache[key]; ok {
+		s.cacheMu.RUnlock()
+		return exists, nil
+	}
+	s.cacheMu.RUnlock()
+
 	val, err := s.Get(key)
 	if err != nil {
 		if errors.Is(err, config.ErrSecretNotFound) {

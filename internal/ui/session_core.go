@@ -265,7 +265,7 @@ func NewSessionCore(opts SessionCoreOptions) *SessionCore {
 	gateCfg.Route = toMediaRoute(cfg.Audio.OutputRoute)
 	gate := media.NewEchoGate(initialEpoch, clk, gateCfg)
 
-	return &SessionCore{
+	sc := &SessionCore{
 		cfgStore:    opts.ConfigStore,
 		onbStore:    opts.OnboardingStore,
 		secrets:     opts.Secrets,
@@ -287,6 +287,20 @@ func NewSessionCore(opts SessionCoreOptions) *SessionCore {
 		nowFn:       nowFn,
 		cfg:         cfg,
 		onboarding:  onb,
+	}
+	sc.applyRuntimePreferences(cfg)
+	return sc
+}
+
+func (c *SessionCore) applyRuntimePreferences(cfg config.Config) {
+	if c.overlays != nil {
+		c.overlays.SetReduceMotion(cfg.UI.ReduceMotion)
+	}
+	type privacyPrefSetter interface {
+		SetPrivacyPreferences(protectTerminals bool, extraKeywords []string)
+	}
+	if setter, ok := c.observer.(privacyPrefSetter); ok {
+		setter.SetPrivacyPreferences(cfg.Privacy.ProtectTerminals, cfg.Privacy.ExtraBlockedKeywords)
 	}
 }
 
@@ -319,7 +333,57 @@ func (c *SessionCore) ApplyEphemeralConfig(cfg config.Config) error {
 	c.cfg = clean
 	c.opMu.Unlock()
 	c.echoGate.SetRoute(toMediaRoute(clean.Audio.OutputRoute), c.epochs.Current())
+	c.applyRuntimePreferences(clean)
 	return nil
+}
+
+// SaveLanguage persists only UI.Language cleanly without disrupting or reauthorizing active sessions (Audit P1-10).
+func (c *SessionCore) SaveLanguage(lang string) error {
+	cleanLang := strings.ToLower(strings.TrimSpace(lang))
+	if cleanLang != "en" {
+		cleanLang = "zh"
+	}
+	c.opMu.Lock()
+	if c.closed {
+		c.opMu.Unlock()
+		return errors.New("session: core closed")
+	}
+	next := c.cfg.Clone()
+	next.UI.Language = cleanLang
+	if err := next.Validate(); err != nil {
+		c.opMu.Unlock()
+		return err
+	}
+	if c.cfgStore != nil {
+		if err := c.cfgStore.Save(next); err != nil {
+			c.opMu.Unlock()
+			return err
+		}
+	}
+	c.cfg = next
+	c.opMu.Unlock()
+	return nil
+}
+
+// IsLiveSharingActive reports whether a live desktop screen-sharing session (NOT an offline sandbox)
+// is active OR a lifecycle start/reauth transition is currently in flight (Codex P1-1: prevents
+// Replay idle shortcut from racing with an in-progress StartLiveSession).
+func (c *SessionCore) IsLiveSharingActive() bool {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if c.transitioning {
+		return true
+	}
+	return c.activePolicy != nil && c.activeSandboxID == "" && c.activePolicy.ScreenSharingAllowed()
+}
+
+// HandleMicHardwareError aborts any active PTT lease and surfaces a structured audio hardware issue (Audit P1-4).
+func (c *SessionCore) HandleMicHardwareError(err error) {
+	if err == nil {
+		return
+	}
+	c.AbortPTT(PTTSourceAny, 0, false)
+	c.emitIssue(control.ClassifyError(err))
 }
 
 // OnboardingState returns a deep copy of the current OnboardingMachine state.
@@ -403,6 +467,70 @@ func (c *SessionCore) PrepareTCCRestart() (bool, *control.Issue) {
 		c.emitIssue(*iss)
 	}
 	return allowed, iss
+}
+
+// PrepareManualTCCRestart persists pending_tcc_restart for an explicit user click on macOS
+// "Restart to Apply" without permanently locking out retries after earlier relaunches (Audit P0-1, P1-2).
+func (c *SessionCore) PrepareManualTCCRestart() bool {
+	c.opMu.Lock()
+	prev := c.onboarding.State()
+	allowed := c.onboarding.BeginManualTCCRestart(c.hostOS)
+	if allowed {
+		if err := c.persistOnboardingLocked(c.onboarding.State()); err != nil {
+			c.onboarding.RollbackState(prev)
+			c.opMu.Unlock()
+			c.logger.Warn("failed to persist onboarding state prior to manual TCC restart", "err", err)
+			failIss := control.NewIssue(control.IssueScreenPermissionRequired)
+			c.emitIssue(failIss)
+			return false
+		}
+	}
+	c.opMu.Unlock()
+	return allowed
+}
+
+// RecordOnboardingShown records a zero-PII onboarding shown event.
+func (c *SessionCore) RecordOnboardingShown() {
+	c.opMu.Lock()
+	c.onboarding.MarkShown()
+	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+}
+
+// RecordScreenPermissionPrompt records a zero-PII Screen Recording prompt click.
+func (c *SessionCore) RecordScreenPermissionPrompt() {
+	c.opMu.Lock()
+	c.onboarding.RecordScreenPermissionPrompt()
+	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+}
+
+// RecordMicPermissionPrompt records a zero-PII Microphone prompt click.
+func (c *SessionCore) RecordMicPermissionPrompt() {
+	c.opMu.Lock()
+	c.onboarding.RecordMicPermissionPrompt()
+	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+}
+
+// GoBackOnboarding moves one step backward in the onboarding wizard and persists progress (Audit P1-6).
+func (c *SessionCore) GoBackOnboarding() control.OnboardingStep {
+	c.opMu.Lock()
+	step := c.onboarding.GoBack()
+	_ = c.persistOnboardingLocked(c.onboarding.State())
+	c.opMu.Unlock()
+	return step
+}
+
+// ResetOnboarding resets the wizard back to the Permissions step so users can re-run setup or sandboxes (Audit P1-6).
+func (c *SessionCore) ResetOnboarding() control.OnboardingState {
+	c.opMu.Lock()
+	c.onboarding.Reset()
+	c.onboarding.AdvanceFromWelcome()
+	st := c.onboarding.State()
+	_ = c.persistOnboardingLocked(st)
+	c.opMu.Unlock()
+	return st
 }
 
 // CheckAndAdvanceOnboardingPermissions verifies M1-only permissions (Screen Recording + optional Mic)
@@ -548,6 +676,7 @@ func (c *SessionCore) SaveConfig(newCfg config.Config) (reauthTriggered bool, di
 	c.cfg = clean
 
 	var oldEngine *tutor.TutorEngine
+	var staleSandboxEngine *tutor.TutorEngine
 	if c.activePolicy != nil && c.activeSandboxID == "" {
 		pinned := ""
 		if len(clean.Share.AuthorizedDisplayIDs) == 1 {
@@ -573,6 +702,14 @@ func (c *SessionCore) SaveConfig(newCfg config.Config) (reauthTriggered bool, di
 			c.activeEngine = nil
 			c.activePolicy = nil
 		}
+	} else if c.activePolicy != nil && c.activeSandboxID != "" && clean.Provider.Active != config.ProviderMock {
+		// Audit P0-5: When user switches from default offline mock sandbox to a real BYOK cloud provider,
+		// retire the pre-started offline sandbox so subsequent prompts route to the configured cloud provider
+		// instead of silently replying with mock sandbox output.
+		staleSandboxEngine = c.activeEngine
+		c.activeEngine = nil
+		c.activePolicy = nil
+		c.activeSandboxID = ""
 	}
 	c.opMu.Unlock()
 
@@ -582,8 +719,16 @@ func (c *SessionCore) SaveConfig(newCfg config.Config) (reauthTriggered bool, di
 		c.opMu.Unlock()
 	}()
 
+	c.applyRuntimePreferences(clean)
 	if oldRoute != clean.Audio.OutputRoute {
 		c.echoGate.SetRoute(toMediaRoute(clean.Audio.OutputRoute), c.epochs.Current())
+	}
+
+	if staleSandboxEngine != nil {
+		c.overlays.SetSharingActive(false)
+		c.overlays.ClearAll(c.epochs.Current())
+		c.closeEngineAsync(staleSandboxEngine)
+		c.notifyPhase(control.SessionPhaseStopped, c.epochs.Current())
 	}
 
 	if reauthTriggered {
@@ -834,9 +979,7 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 		return errors.New("session: screen recording permission required")
 	}
 	micAllowed := cfg.Audio.MicEnabled && perms.MicGranted()
-	if cfg.Audio.MicEnabled && !perms.MicGranted() {
-		c.emitIssue(control.NewIssue(control.IssueMicPermissionDenied))
-	}
+	micAdvisoryNeeded := cfg.Audio.MicEnabled && !perms.MicGranted()
 
 	visibleIDs := make([]string, 0, len(liveDisplays))
 	for _, d := range liveDisplays {
@@ -945,6 +1088,12 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 		_ = eng.Close()
 		return errors.New("session: core closed")
 	}
+	// Codex P1-1: Re-check replayVisible atomically under opMu right before installing the live engine!
+	if c.replayVisible.Load() && pol.ScreenSharingAllowed() && !c.IsExclusionVerified() {
+		c.opMu.Unlock()
+		_ = eng.Close()
+		return errors.New("session: cannot activate screen sharing while Replay window is open without verified capture exclusion")
+	}
 	c.activeEngine = eng
 	c.activePolicy = &pol
 	c.activeSandboxID = ""
@@ -952,7 +1101,14 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 	c.resetHandsFreeBuffers(ep)
 	c.opMu.Unlock()
 
-	c.overlays.SetSharingActive(pol.ScreenSharingAllowed())
+	// Audit P0-8 & P1-8: Clear stale error banners on successful start (preserving non-fatal mic advisory
+	// if mic is enabled but ungranted), and illuminate blue sharing borders ONLY on authorized displays!
+	if micAdvisoryNeeded {
+		c.emitIssue(control.NewIssue(control.IssueMicPermissionDenied))
+	} else {
+		c.clearIssue()
+	}
+	c.overlays.SetSharingActiveDisplays(pol.ScreenSharingAllowed(), pol.AuthorizedDisplayIDs())
 	c.notifyPhase(control.SessionPhaseActive, ep)
 	return nil
 }
@@ -1081,11 +1237,16 @@ func (c *SessionCore) SubmitTextTurn(ctx context.Context, text string, overlayIn
 		if err != nil {
 			return "", err
 		}
-		return eng.SubmitTurn(ctx, tutor.TurnRequest{
+		turnID, err := eng.SubmitTurn(ctx, tutor.TurnRequest{
 			Text:              text,
 			Observation:       &obs,
 			ObservationSource: tutor.SourceOfflineSandbox,
 		})
+		if err != nil {
+			c.emitIssue(control.ClassifyError(err))
+			return "", err
+		}
+		return turnID, nil
 	}
 
 	var obsPtr *domain.ObservationSnapshot
@@ -1098,11 +1259,16 @@ func (c *SessionCore) SubmitTextTurn(ctx context.Context, text string, overlayIn
 		obsPtr = &obs
 		src = tutor.SourcePhysicalCapture
 	}
-	return eng.SubmitTurn(ctx, tutor.TurnRequest{
+	turnID, err := eng.SubmitTurn(ctx, tutor.TurnRequest{
 		Text:              text,
 		Observation:       obsPtr,
 		ObservationSource: src,
 	})
+	if err != nil {
+		c.emitIssue(control.ClassifyError(err))
+		return "", err
+	}
+	return turnID, nil
 }
 
 func (c *SessionCore) capturePhysicalForTurn(ctx context.Context, pol config.SessionPolicy, eng *tutor.TutorEngine) (domain.ObservationSnapshot, error) {
@@ -1182,10 +1348,27 @@ func (c *SessionCore) BeginPTT(source PTTSource) (uint64, error) {
 	c.opMu.Unlock()
 
 	if trans || eng == nil || pol == nil {
+		c.emitIssue(control.NewIssue(control.IssueReauthorizationRequired))
 		return 0, ErrSessionNotActive
 	}
 	if !pol.MicAllowed() {
-		c.emitIssue(control.NewIssue(control.IssueMicPermissionDenied))
+		if sandbox != "" {
+			c.emitIssue(control.Issue{
+				Code:      control.IssueMicPermissionDenied,
+				Severity:  control.IssueSeverityInfo,
+				TitleZH:   "离线沙盒仅支持文字练习",
+				TitleEN:   "Offline sandbox uses text prompts only",
+				SummaryZH: "当前处于零权限离线练习模式，请使用「输入」发送练习问题，或先在设置配置提供方后点击「开始教学」使用语音。",
+				SummaryEN: "You are in the zero-permission offline sandbox. Use Type to test prompts, or configure a provider and click Start Live for voice.",
+				Actions: []control.IssueAction{
+					{Kind: control.ActionOpenSettings, LabelZH: "打开设置", LabelEN: "Open Settings", Primary: true},
+					{Kind: control.ActionDismiss, LabelZH: "关闭提示", LabelEN: "Dismiss"},
+				},
+				OccurredAt: c.nowFn().UTC(),
+			})
+		} else {
+			c.emitIssue(control.NewIssue(control.IssueMicPermissionDenied))
+		}
 		return 0, ErrPTTBlockedSafety
 	}
 	phase := eng.Phase()
@@ -1243,18 +1426,27 @@ func (c *SessionCore) BeginPTT(source PTTSource) (uint64, error) {
 		}
 	}
 
+	// Codex P1-2: Re-verify lease ownership under pttMu AFTER c.mic.Start returns; if StopSession
+	// or AbortPTT revoked this lease while audio hardware was opening, abort hardware cleanly and
+	// NEVER publish MediaListening or OnPTTChanged(true)!
+	c.pttMu.Lock()
+	stillOwned := c.pttLease.Active && c.pttLease.Token == token
+	if !stillOwned {
+		c.pttMu.Unlock()
+		if c.mic != nil {
+			c.mic.Abort()
+		}
+		return 0, ErrPTTBlockedSafety
+	}
 	// Arm abort-only watchdog for Global Toggle hotkey (Pi P1-2, P1-5: NEVER auto-commits a paid turn!).
 	if source == PTTSourceGlobalToggle {
-		c.pttMu.Lock()
-		if c.pttLease.Active && c.pttLease.Token == token {
-			c.pttWatchdogSeq++
-			wSeq := c.pttWatchdogSeq
-			c.pttWatchdog = time.AfterFunc(frozenMaxDur, func() {
-				c.onToggleWatchdogExpired(token, wSeq)
-			})
-		}
-		c.pttMu.Unlock()
+		c.pttWatchdogSeq++
+		wSeq := c.pttWatchdogSeq
+		c.pttWatchdog = time.AfterFunc(frozenMaxDur, func() {
+			c.onToggleWatchdogExpired(token, wSeq)
+		})
 	}
+	c.pttMu.Unlock()
 
 	c.state.SetMedia(control.MediaListening)
 	if c.cb.OnPTTChanged != nil {
@@ -1731,10 +1923,12 @@ func (c *SessionCore) IsExclusionVerified() bool {
 	return snap.State == privacy.HealthHealthy && snap.LastExclusionState == privacy.ExclusionVerified
 }
 
-// SetReplayVisible records whether the Native GPU Replay window is currently shown so live
-// desktop sharing cannot restart while Replay is open without verified exclusion (Codex P1-25).
+// SetReplayVisible records whether the Native GPU Replay window is currently shown under opMu
+// so StartLiveSession and Replay visibility checks are strictly serialized (Codex P1-1, P1-25).
 func (c *SessionCore) SetReplayVisible(visible bool) {
+	c.opMu.Lock()
 	c.replayVisible.Store(visible)
+	c.opMu.Unlock()
 }
 
 // SuspendSharingForReplay halts active LIVE desktop screen sharing fail-closed before revealing Replay
@@ -1742,7 +1936,7 @@ func (c *SessionCore) SetReplayVisible(visible bool) {
 // sandboxes intact (AGENTS.md §2.4, Codex P1-25 & P2-08).
 func (c *SessionCore) SuspendSharingForReplay(reason string) bool {
 	c.opMu.Lock()
-	isLiveSharing := c.activePolicy != nil && c.activeSandboxID == ""
+	isLiveSharing := c.activePolicy != nil && c.activeSandboxID == "" && c.activePolicy.ScreenSharingAllowed()
 	inTransition := c.transitioning
 	c.opMu.Unlock()
 	if inTransition {
@@ -1752,7 +1946,7 @@ func (c *SessionCore) SuspendSharingForReplay(reason string) bool {
 		c.StopSession(control.StopSourceSelfPollution, reason)
 	}
 	c.opMu.Lock()
-	stillLive := c.activePolicy != nil && c.activeSandboxID == ""
+	stillLive := c.activePolicy != nil && c.activeSandboxID == "" && c.activePolicy.ScreenSharingAllowed()
 	c.opMu.Unlock()
 	return !stillLive
 }

@@ -9,6 +9,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -401,8 +404,17 @@ func (a *Authenticator) prunePrincipalLocked(rec *principalRecord, cutoff time.T
 	}
 }
 
+func samePeerPath(a, b string) bool {
+	ca := filepath.Clean(a)
+	cb := filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
 func peersMatch(registered, actual PeerIdentity) bool {
-	if registered.PID != actual.PID || registered.BinaryPath != actual.BinaryPath {
+	if registered.PID != actual.PID || !samePeerPath(registered.BinaryPath, actual.BinaryPath) {
 		return false
 	}
 	if registered.CodeSignID != "" && registered.CodeSignID != actual.CodeSignID {

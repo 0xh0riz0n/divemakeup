@@ -8,10 +8,24 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/web-casa/divemakeup/internal/launcher"
 )
+
+// filterLaunchArgs strips legacy macOS LaunchServices process serial number flags (-psn_*)
+// so standard flag parsing never aborts .app launches (Audit P2-5).
+func filterLaunchArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if strings.HasPrefix(a, "-psn_") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
 
 // dive-launcher is the single user-facing entry point for Dive Makeup (ADR-0004).
 // It is zero-MyGo, zero-broker, and zero-sqlite:
@@ -24,18 +38,24 @@ func main() {
 
 // run encapsulates the launcher lifecycle so all deferred cleanups ALWAYS execute before process exit (Codex P2-05).
 func run() int {
-	langFlag := flag.String("lang", "zh", "UI language: zh or en")
-	configFlag := flag.String("config", "", "Optional path to config.json")
-	afterTCCFlag := flag.Bool("after-tcc-restart", false, "Resume macOS onboarding after Screen Recording TCC relaunch")
-	providerFlag := flag.String("provider", "", "Optional provider override: mock, qwen, or gemini")
-	sandboxFlag := flag.String("sandbox", "", "Optional startup offline sandbox: flyer_annotate, guide_finder, or mock_form")
-	acceptExec := flag.Bool("accept-execution-consent", false, "Explicit CLI opt-in to enable controlled execution plane (required for --mcp-stdio)")
-	mcpStdio := flag.Bool("mcp-stdio", false, "Provision a fresh RoleMCP session and serve official MCP over stdio (requires --accept-execution-consent)")
-	printMCPConfig := flag.Bool("print-mcp-config", false, "Print ready-to-paste Claude Desktop / Cursor / Codex MCP config JSON and exit")
-	doctorFlag := flag.Bool("doctor", false, "Run read-only offline diagnostics via sibling dive binary and exit")
-	evalFlag := flag.Bool("eval", false, "Run deterministic offline evaluation suite via sibling dive binary and exit")
-	versionFlag := flag.Bool("version", false, "Print Dive Makeup version and exit")
-	flag.Parse()
+	fs := flag.NewFlagSet("dive-launcher", flag.ContinueOnError)
+	langFlag := fs.String("lang", "", "Optional UI language override: zh or en (empty follows saved config)")
+	configFlag := fs.String("config", "", "Optional path to config.json")
+	afterTCCFlag := fs.Bool("after-tcc-restart", false, "Resume macOS onboarding after Screen Recording TCC relaunch")
+	providerFlag := fs.String("provider", "", "Optional provider override: mock, qwen, or gemini")
+	sandboxFlag := fs.String("sandbox", "", "Optional startup offline sandbox: flyer_annotate, guide_finder, or mock_form")
+	acceptExec := fs.Bool("accept-execution-consent", false, "Explicit CLI opt-in to enable controlled execution plane (required for --mcp-stdio)")
+	mcpStdio := fs.Bool("mcp-stdio", false, "Provision a fresh RoleMCP session and serve official MCP over stdio (requires --accept-execution-consent)")
+	printMCPConfig := fs.Bool("print-mcp-config", false, "Print ready-to-paste Claude Desktop / Cursor / Codex MCP config JSON and exit")
+	doctorFlag := fs.Bool("doctor", false, "Run read-only offline diagnostics via sibling dive binary and exit")
+	evalFlag := fs.Bool("eval", false, "Run deterministic offline evaluation suite via sibling dive binary and exit")
+	versionFlag := fs.Bool("version", false, "Print Dive Makeup version and exit")
+	if err := fs.Parse(filterLaunchArgs(os.Args[1:])); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
 
 	if *versionFlag {
 		fmt.Printf("Dive Makeup %s\n", launcher.Version)

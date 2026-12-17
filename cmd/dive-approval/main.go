@@ -358,6 +358,10 @@ func main() {
 }
 
 func runPersistentApprovalUI(client *ipc.Client, logger *slog.Logger) {
+	// Keep the persistent hidden approval helper out of the macOS Dock and prevent
+	// startup activateIgnoringOtherApps focus stealing while idle (Audit P1-1).
+	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+
 	model := NewApprovalModel(ApprovalPrompt{
 		ChallengeID:   "idle",
 		ActionSummary: "Waiting for broker challenge",

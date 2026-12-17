@@ -163,6 +163,25 @@ func (o *Observer) SetExtraExcludePIDs(pids []int) {
 	o.mu.Unlock()
 }
 
+// SetPrivacyPreferences dynamically updates user-adjustable privacy preferences
+// (terminal protection & extra blocked keywords) while preserving hard floors
+// (password managers, OS auth/lock, SecureInput, and self-pollution scan mode) (Audit P1-3).
+func (o *Observer) SetPrivacyPreferences(protectTerminals bool, extraKeywords []string) {
+	o.mu.Lock()
+	pol := o.privacy
+	pol.AllowTerminals = !protectTerminals
+	pol.SensitiveKeywords = slices.Clone(extraKeywords)
+	o.privacy = privacy.MergeWithDefaults(pol)
+	o.mu.Unlock()
+}
+
+func (o *Observer) privacySnapshot() privacy.Policy {
+	o.mu.Lock()
+	pol := o.privacy
+	o.mu.Unlock()
+	return pol
+}
+
 func (o *Observer) currentExcludePIDs() []int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -226,7 +245,8 @@ func (o *Observer) ActiveWindow(ctx context.Context, excludePID int) (domain.Win
 	if err != nil {
 		return domain.WindowIdentity{}, err
 	}
-	win.SensitiveApp = win.SensitiveApp || o.privacy.IsSensitiveWindow(win)
+	pol := o.privacySnapshot()
+	win.SensitiveApp = win.SensitiveApp || pol.IsSensitiveWindow(win)
 	o.updateTargetRevision(win, modal)
 	return win, nil
 }
@@ -377,10 +397,11 @@ func (o *Observer) captureInternal(ctx context.Context, req ports.CaptureRequest
 	if err != nil {
 		return domain.ObservationSnapshot{}, privacy.SelfPollutionResult{}, privacy.ExclusionUnknown, timings, err
 	}
-	winBefore.SensitiveApp = winBefore.SensitiveApp || o.privacy.IsSensitiveWindow(winBefore)
+	pol := o.privacySnapshot()
+	winBefore.SensitiveApp = winBefore.SensitiveApp || pol.IsSensitiveWindow(winBefore)
 	if modalBefore != nil {
 		mc := *modalBefore
-		mc.SensitiveApp = mc.SensitiveApp || o.privacy.IsSensitiveWindow(mc)
+		mc.SensitiveApp = mc.SensitiveApp || pol.IsSensitiveWindow(mc)
 		modalBefore = &mc
 	}
 	targetRevBefore := o.updateTargetRevision(winBefore, modalBefore)
@@ -406,7 +427,7 @@ func (o *Observer) captureInternal(ctx context.Context, req ports.CaptureRequest
 	}
 
 	tCap := time.Now()
-	rawFrames, err := o.backend.CaptureDisplays(capCtx, targetDisplays, excludePIDs, o.excludeWindowIDs, o.privacy.IsSensitiveWindow)
+	rawFrames, err := o.backend.CaptureDisplays(capCtx, targetDisplays, excludePIDs, o.excludeWindowIDs, pol.IsSensitiveWindow)
 	timings.backendCapture = time.Since(tCap)
 	if err != nil {
 		return domain.ObservationSnapshot{}, privacy.SelfPollutionResult{}, privacy.ExclusionFailed, timings, err
@@ -425,10 +446,10 @@ func (o *Observer) captureInternal(ctx context.Context, req ports.CaptureRequest
 	if err != nil {
 		return domain.ObservationSnapshot{}, privacy.SelfPollutionResult{}, privacy.ExclusionUnknown, timings, err
 	}
-	winAfter.SensitiveApp = winAfter.SensitiveApp || o.privacy.IsSensitiveWindow(winAfter)
+	winAfter.SensitiveApp = winAfter.SensitiveApp || pol.IsSensitiveWindow(winAfter)
 	if modalAfter != nil {
 		mc := *modalAfter
-		mc.SensitiveApp = mc.SensitiveApp || o.privacy.IsSensitiveWindow(mc)
+		mc.SensitiveApp = mc.SensitiveApp || pol.IsSensitiveWindow(mc)
 		modalAfter = &mc
 	}
 	if winAfter.IsSecureInput || winAfter.SensitiveApp ||
@@ -468,7 +489,7 @@ func (o *Observer) captureInternal(ctx context.Context, req ports.CaptureRequest
 	}
 
 	tPriv := time.Now()
-	snap, scan, err := o.privacy.FilterAndCompose(
+	snap, scan, err := pol.FilterAndCompose(
 		req,
 		dispRevBefore,
 		targetRevBefore,
