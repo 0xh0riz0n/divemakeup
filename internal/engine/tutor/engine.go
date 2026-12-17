@@ -294,6 +294,8 @@ type TutorEngine struct {
 	cancelledToolCalls     map[string]uint64
 	appliedToolOverlays    map[string]appliedToolOverlay
 	unsubEpochs            func()
+	steering               *LiveSteeringQueue
+	whiteboard             *dsl.WhiteboardCanvas
 
 	closing     atomic.Bool
 	stopCh      chan struct{}
@@ -384,6 +386,8 @@ func NewTutorEngine(opts Options) (*TutorEngine, error) {
 		nowFn:               nowFn,
 		cancelledToolCalls:  make(map[string]uint64),
 		appliedToolOverlays: make(map[string]appliedToolOverlay),
+		steering:            NewLiveSteeringQueue(16),
+		whiteboard:          dsl.NewWhiteboardCanvas(),
 		stopCh:              make(chan struct{}),
 		pumpDone:            make(chan struct{}),
 		cbCh:                make(chan func(), callbackQueueSize),
@@ -438,6 +442,42 @@ func NewTutorEngine(opts Options) (*TutorEngine, error) {
 		aware.SetBudget(budget)
 	}
 	return eng, nil
+}
+
+// InjectSteering enqueues a live mid-run user correction bound to the current epoch without restarting the session.
+func (e *TutorEngine) InjectSteering(text string) bool {
+	if e.steering == nil || e.epochs == nil {
+		return false
+	}
+	return e.steering.Push(e.epochs.Current(), text)
+}
+
+// DrainSteering returns all pending live steering notes for the active epoch, dropping stale-epoch notes.
+func (e *TutorEngine) DrainSteering() []SteeringNote {
+	if e.steering == nil || e.epochs == nil {
+		return nil
+	}
+	return e.steering.DrainForEpoch(e.epochs.Current())
+}
+
+// ExportWhiteboardBBoxes exports live annotation bounding boxes for seamless barge-in continuation.
+func (e *TutorEngine) ExportWhiteboardBBoxes() []dsl.CanvasObjectBBox {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.whiteboard == nil {
+		return nil
+	}
+	return e.whiteboard.ExportBBoxes()
+}
+
+// EraseWhiteboardIDs incrementally erases only the specified annotation IDs.
+func (e *TutorEngine) EraseWhiteboardIDs(ids []string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.whiteboard == nil {
+		return 0
+	}
+	return e.whiteboard.EraseIDs(ids)
 }
 
 func deriveBudgetLimits(pol config.SessionPolicy) control.BudgetLimits {
