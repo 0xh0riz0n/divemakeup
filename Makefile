@@ -7,7 +7,7 @@ tidy:
 	GOTOOLCHAIN=local $(GO) mod tidy
 
 fmt:
-	$$(dirname $(GO))/gofmt -w .
+	GOTOOLCHAIN=local $(GO) fmt ./...
 
 gates:
 	GO_BIN="$(GO)" ./scripts/check_gates.sh
