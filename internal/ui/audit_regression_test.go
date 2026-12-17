@@ -65,13 +65,17 @@ func TestLiveBarCompactDesiredHeightTranscriptAndExecStarting(t *testing.T) {
 		t.Fatalf("cleared LiveBar must collapse back to %dpx, got %d", liveBarCompactH, h)
 	}
 
-	// Double-click re-entry guard on Confirm Exec (Audit P2-3).
+	// Double-click re-entry guard on Confirm Exec (Audit P2-3) via sleek ••• More popover.
 	lb.LauncherConnected.Set(true)
 	confirmCalls := 0
 	lb.OnConfirmEnableExec = func() { confirmCalls++ }
-	tt := mygoui.NewTester(func() { RenderLiveBar(lb) }, liveBarWindowWidth, 260)
+	tt := mygoui.NewTester(func() { RenderLiveBar(lb) }, liveBarWindowWidth, 380)
 	defer tt.Close()
 
+	if err := tt.Click("More"); err != nil {
+		t.Fatalf("click More: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("Enable Exec…"); err != nil {
 		t.Fatalf("click Enable Exec: %v", err)
 	}
@@ -557,5 +561,98 @@ func TestBeginPTTAbortedDuringMicStartNeverPublishesListening(t *testing.T) {
 	}
 	if mic.aborted.Load() < 2 {
 		t.Fatalf("expected hardware Abort both on StopSession and post-Start recheck, got %d", mic.aborted.Load())
+	}
+}
+
+func TestGlacierControlCenterTabsThemeAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	cfgStore, err := config.NewStore(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	core := NewSessionCore(SessionCoreOptions{
+		ConfigStore: cfgStore,
+		Permissions: fakeGrantedPerms{},
+		HostOS:      "darwin",
+	})
+	defer core.Close()
+
+	// Default Glacier theme must be light.
+	if got := NormalizeThemeMode(core.Config().UI.Theme); got != ThemeLight {
+		t.Fatalf("expected default Glacier theme light, got %q", got)
+	}
+	// Persist dark & system cleanly via SaveTheme without disrupting config.
+	if err := core.SaveTheme("dark"); err != nil {
+		t.Fatalf("SaveTheme(dark): %v", err)
+	}
+	reloaded, err := cfgStore.Load()
+	if err != nil || reloaded.Config.UI.Theme != "dark" {
+		t.Fatalf("expected persisted theme dark, got %q (err=%v)", reloaded.Config.UI.Theme, err)
+	}
+	if err := core.SaveTheme("system"); err != nil {
+		t.Fatalf("SaveTheme(system): %v", err)
+	}
+	if got := core.Config().UI.Theme; got != "system" {
+		t.Fatalf("expected theme system, got %q", got)
+	}
+
+	// Verify Control Center renders all 6 tabs cleanly and Theme selection propagates.
+	st := NewSettingsState(mygoui.NewSignal(LangZH), core.Config(), false, []DisplayChoice{
+		{ID: "disp-primary", Label: "Built-in Retina 2560x1600 (Primary)", Primary: true},
+		{ID: "disp-ext", Label: "External 4K 3840x2160", Primary: false},
+	})
+	var themeEvents []ThemeMode
+	st.OnThemeChange = func(m ThemeMode) { themeEvents = append(themeEvents, m) }
+
+	tt := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
+	defer tt.Close()
+
+	c := copyFor(LangZH)
+	for _, navLabel := range []string{
+		c.NavGeneral,
+		c.NavModels,
+		c.NavScreenPerms,
+		c.NavVoice,
+		c.NavPrivacyBudget,
+		c.NavPracticeReplay,
+		c.NavGeneral,
+	} {
+		if err := tt.Click(navLabel); err != nil {
+			t.Fatalf("click Control Center tab %q: %v", navLabel, err)
+		}
+		tt.Frame()
+	}
+	if err := tt.Click(c.ThemeDarkLabel); err != nil {
+		t.Fatalf("click Dark theme segment: %v", err)
+	}
+	tt.Frame()
+	if st.Theme.Get() != ThemeDark || len(themeEvents) != 1 || themeEvents[0] != ThemeDark {
+		t.Fatalf("expected ThemeDark selected and callback fired, got theme=%s events=%v", st.Theme.Get(), themeEvents)
+	}
+	built, err := st.BuildConfig()
+	if err != nil || built.UI.Theme != "dark" {
+		t.Fatalf("BuildConfig must carry UI.Theme=dark, got %q (err=%v)", built.UI.Theme, err)
+	}
+
+	// Display meta formatter must cleanly extract resolution and NEVER leak raw internal IDs.
+	n1, m1 := splitDisplayMeta(DisplayChoice{ID: "disp-primary", Label: "Built-in Retina 2560x1600 (Primary)", Primary: true}, c)
+	if n1 != "Built-in Retina" || m1 != "主显示器 · 2560 × 1600" {
+		t.Fatalf("unexpected primary display meta: name=%q meta=%q", n1, m1)
+	}
+	n2, m2 := splitDisplayMeta(DisplayChoice{ID: "disp-ext", Label: `\\.\DISPLAY2`, Primary: false}, c)
+	if n2 != c.DisplayExternalLabel || strings.Contains(m2, "disp-ext") {
+		t.Fatalf("unexpected fallback display meta: name=%q meta=%q", n2, m2)
+	}
+
+	// Codex P2-1 regression: LiveBar ••• menu DesiredHeight grows cleanly when Active + LauncherConnected.
+	lb := NewLiveBarState(LangZH, 1)
+	lb.SetPhase(control.SessionPhaseStopped)
+	lb.MenuOpen.Set(true)
+	hBase := lb.DesiredHeight()
+	lb.SetPhase(control.SessionPhaseActive)
+	lb.LauncherConnected.Set(true)
+	hFull := lb.DesiredHeight()
+	if hFull <= hBase+60 {
+		t.Fatalf("expected LauncherConnected + Active menu DesiredHeight to expand cleanly, base=%d full=%d", hBase, hFull)
 	}
 }

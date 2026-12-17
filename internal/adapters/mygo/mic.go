@@ -323,7 +323,8 @@ func (m *MicCapturer) Start(epoch uint64) error {
 	}
 
 	// Revalidate generation AFTER rec.Start() in case Abort()/Close() intervened mid-start.
-	if m.closed.Load() || m.startGen.Load() != myGen {
+	// If maxDurFired already triggered on the initial chunk, Start() succeeded cleanly.
+	if (m.closed.Load() || m.startGen.Load() != myGen) && !m.maxDurFired.Load() {
 		m.activeEpoch.Store(0)
 		m.rec.RequestStop()
 		m.framerMu.Lock()

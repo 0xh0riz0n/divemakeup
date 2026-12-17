@@ -721,13 +721,17 @@ func TestHeadlessSettingsOnboardingLiveBarAndTrayIcon(t *testing.T) {
 	}
 	st.OnSaveConfig = func(c config.Config) error { return cfgStore.Save(c) }
 
-	settingsTester := mygoui.NewTester(func() { RenderSettings(st) }, 560, 640)
+	settingsTester := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
 	defer settingsTester.Close()
 	settingsTester.Frame()
 
-	// Click display Checkbox in headless tester and verify ui.Watch updates ShareConfig!
+	// Switch to Screen & Permissions tab and click display card to verify ShareConfig updates!
+	if err := settingsTester.Click("屏幕与权限"); err != nil {
+		t.Fatalf("switch to Screen & Permissions tab: %v", err)
+	}
+	settingsTester.Frame()
 	if err := settingsTester.Click("Main Display"); err != nil {
-		t.Fatalf("click Main Display checkbox: %v", err)
+		t.Fatalf("click Main Display card: %v", err)
 	}
 	settingsTester.Frame()
 	if sh := st.currentShareConfig(); sh.DefaultShareMode != domain.SharePinnedDisplay || len(sh.AuthorizedDisplayIDs) != 1 || sh.AuthorizedDisplayIDs[0] != "disp-1" {
@@ -779,13 +783,17 @@ func TestHeadlessSettingsOnboardingLiveBarAndTrayIcon(t *testing.T) {
 
 	// 4. Verify LiveBar split Interrupt/Stop + Issue banner + language toggle preserves SafetyPaused (Pi P2-9).
 	lb := NewLiveBarStateWithLang(sharedLang, 1)
-	lbTester := mygoui.NewTester(func() { RenderLiveBar(lb) }, 620, 136)
+	lbTester := mygoui.NewTester(func() { RenderLiveBar(lb) }, 560, 440)
 	defer lbTester.Close()
 	lb.SetPhase(control.SessionPhaseStoppedForSafety)
 	iss := control.NewIssue(control.IssueSensitiveWindowPaused)
 	lb.SetIssue(&iss)
 	lbTester.Frame()
-	if err := lbTester.Click("EN"); err != nil {
+	if err := lbTester.Click("更多"); err != nil {
+		t.Fatalf("open More menu for language toggle: %v", err)
+	}
+	lbTester.Frame()
+	if err := lbTester.Click("Switch to English"); err != nil {
 		t.Fatalf("click EN language toggle: %v", err)
 	}
 	lbTester.Frame()

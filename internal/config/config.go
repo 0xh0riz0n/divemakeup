@@ -149,6 +149,7 @@ type BudgetConfig struct {
 // UIConfig holds non-sensitive interface preferences and TCC restart resume flags.
 type UIConfig struct {
 	Language            string `json:"language"`
+	Theme               string `json:"theme,omitempty"` // "light" (default), "dark", or "system"
 	ReduceMotion        bool   `json:"reduce_motion"`
 	OnboardingCompleted bool   `json:"onboarding_completed"`
 	PendingTCCRestart   bool   `json:"pending_tcc_restart"`
@@ -208,6 +209,7 @@ func DefaultConfig() Config {
 		},
 		UI: UIConfig{
 			Language:            "zh",
+			Theme:               "light",
 			ReduceMotion:        false,
 			OnboardingCompleted: false,
 			PendingTCCRestart:   false,
@@ -313,6 +315,11 @@ func (c Config) Validate() error {
 	case "zh", "en":
 	default:
 		return fmt.Errorf("%w: unsupported language %q", ErrInvalidConfig, c.UI.Language)
+	}
+	switch strings.ToLower(strings.TrimSpace(c.UI.Theme)) {
+	case "", "light", "dark", "system":
+	default:
+		return fmt.Errorf("%w: unsupported theme %q", ErrInvalidConfig, c.UI.Theme)
 	}
 
 	if _, err := ResolveVerifiedEndpoint(c.Provider); err != nil {

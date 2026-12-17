@@ -365,6 +365,31 @@ func (c *SessionCore) SaveLanguage(lang string) error {
 	return nil
 }
 
+// SaveTheme persists only UI.Theme cleanly without disrupting or reauthorizing active sessions.
+func (c *SessionCore) SaveTheme(theme string) error {
+	cleanTheme := string(NormalizeThemeMode(theme))
+	c.opMu.Lock()
+	if c.closed {
+		c.opMu.Unlock()
+		return errors.New("session: core closed")
+	}
+	next := c.cfg.Clone()
+	next.UI.Theme = cleanTheme
+	if err := next.Validate(); err != nil {
+		c.opMu.Unlock()
+		return err
+	}
+	if c.cfgStore != nil {
+		if err := c.cfgStore.Save(next); err != nil {
+			c.opMu.Unlock()
+			return err
+		}
+	}
+	c.cfg = next
+	c.opMu.Unlock()
+	return nil
+}
+
 // IsLiveSharingActive reports whether a live desktop screen-sharing session (NOT an offline sandbox)
 // is active OR a lifecycle start/reauth transition is currently in flight (Codex P1-1: prevents
 // Replay idle shortcut from racing with an in-progress StartLiveSession).

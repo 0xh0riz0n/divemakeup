@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -104,6 +105,7 @@ func (r *ReplayStore) Reset() (ReplayStep, int, int, bool) {
 // All Signal writes MUST occur on the Replay window UI thread via ui.Context.Post (AGENTS.md §3.4).
 type ReplayUIState struct {
 	Lang            *ui.Signal[Language]
+	Theme           *ui.Signal[ThemeMode]
 	TaskHeader      *ui.Signal[string]
 	StepCounter     *ui.Signal[string]
 	StepDetail      *ui.Signal[string]
@@ -130,6 +132,7 @@ func NewReplayUIState(langSig *ui.Signal[Language], store *ReplayStore) *ReplayU
 	c := copyFor(langSig.Get())
 	return &ReplayUIState{
 		Lang:            langSig,
+		Theme:           ui.NewSignal(ThemeLight),
 		TaskHeader:      ui.NewSignal(c.ReplayTitle),
 		StepCounter:     ui.NewSignal("0 / 0"),
 		StepDetail:      ui.NewSignal(c.ReplayNoSteps),
@@ -139,7 +142,7 @@ func NewReplayUIState(langSig *ui.Signal[Language], store *ReplayStore) *ReplayU
 }
 
 // EnforceCaptureExclusion verifies capture-side self-exclusion before revealing Replay content
-// (AGENTS.md §2.4 & Codex P1-5 / P2-5: NEVER rely solely on SetContentProtection(true) on macOS).
+// (AGENTS.md §2.4: NEVER rely solely on SetContentProtection(true) on macOS).
 // Returns true ONLY when live sharing is inactive, capture exclusion is verified, OR
 // OnSuspendSharing explicitly confirms screen sharing has been suspended fail-closed.
 func (st *ReplayUIState) EnforceCaptureExclusion() bool {
@@ -161,7 +164,7 @@ func (st *ReplayUIState) EnforceCaptureExclusion() bool {
 
 // RefreshFromStore updates UI signals on the Replay UI thread and projects the current step's
 // read-only annotations onto the OverlayManager ONLY when capture exclusion or sharing suspension
-// is confirmed (fail-closed; Codex P2-5 & P1-25). Returns true ONLY when Replay is safe to display.
+// is confirmed (fail-closed). Returns true ONLY when Replay is safe to display.
 func (st *ReplayUIState) RefreshFromStore() bool {
 	c := copyFor(st.Lang.Get())
 	if !st.EnforceCaptureExclusion() {
@@ -196,13 +199,13 @@ func (st *ReplayUIState) RefreshFromStore() bool {
 }
 
 // ReplayWindowOptions builds options for the 100% Native GPU Replay timeline window (zero WebView).
-// Caller MUST also call win.SetContentProtection(true) AND pair with capture-side exclusion verification (Codex P1-5).
+// Caller MUST also call win.SetContentProtection(true) AND pair with capture-side exclusion verification.
 func ReplayWindowOptions(state *ReplayUIState) mygo.WindowOptions {
 	title := copyFor(state.Lang.Get()).ReplayTitle
 	return mygo.WindowOptions{
 		Title:       title,
-		Width:       560,
-		Height:      260,
+		Width:       580,
+		Height:      270,
 		Hidden:      true,
 		AlwaysOnTop: true,
 		Content:     ui.View(func() { RenderReplay(state) }),
@@ -218,50 +221,86 @@ func NewReplayWindow(state *ReplayUIState) *mygo.Window {
 }
 
 var (
-	replayBox    = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10), s.Background(s.Hex("#141720")))
-	replayHeader = s.Of(s.TextColor(s.Hex("#F3F6FF")), s.FontSize(15))
-	replayDetail = s.Of(s.TextColor(s.Hex("#C9D2E3")), s.FontSize(13))
-	replayWarn   = s.Of(s.TextColor(s.Hex("#F59E0B")), s.FontSize(12))
-	replayRow    = s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))
+	replayShell = s.Of(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Padding(20),
+		s.Gap(14),
+		s.Background(tokCanvas),
+	)
+	replayRow = s.Of(
+		s.Width(s.Fill),
+		s.Gap(8),
+		s.Align(s.Center),
+	)
 )
 
-// RenderReplay renders the 100% Native MyGo Signals Replay timeline panel with full bilingual localization.
+// RenderReplay renders the 100% Native MyGo Signals Glacier Ceramic Replay timeline panel.
 func RenderReplay(state *ReplayUIState) {
 	ctx := ui.Current()
-	ctx.SetTheme(ui.DarkTheme())
+	mode := ThemeLight
+	if state.Theme != nil {
+		mode = state.Theme.Peek()
+	}
+	applyGlacierTheme(ctx, mode, false)
+	if state.Theme != nil {
+		ui.Watch(func() ThemeMode { return state.Theme.Get() }, func(next, _ ThemeMode) {
+			applyGlacierTheme(ctx, next, false)
+		})
+	}
 	if state.OnContext != nil {
 		state.OnContext(ctx)
 	}
-	ui.Column().Style(replayBox).Children(func() {
+
+	ui.Column().Style(replayShell).Children(func() {
+		// Header Row
 		ui.Row().Style(replayRow).Children(func() {
-			ui.Text(state.TaskHeader).Style(replayHeader)
-			ui.Spacer()
-			ui.Text(state.StepCounter).Style(replayHeader)
+			renderIconTile(iconPlay, tokAccentSoft, tokAccent)
+			ui.Text(state.TaskHeader).Style(stylePageTitle, s.Grow(1))
+			renderStatusPill(func() string { return state.StepCounter.Get() }, func() statusTone { return toneAccent })
 		})
-		ui.Text(state.StepDetail).Style(replayDetail)
-		ui.Text(state.ExclusionBanner).Style(replayWarn)
-		ui.Spacer()
+
+		// Ceramic Step Detail Card
+		ui.Column().Style(styleCard, s.Grow(1)).Children(func() {
+			ui.Text(state.StepDetail).Style(s.FontSize(14), s.TextColor(tokInkPrimary))
+			ui.Dynamic(func() {
+				if warn := strings.TrimSpace(state.ExclusionBanner.Get()); warn != "" {
+					renderGlacierDivider()
+					ui.Text(warn).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokStatusWarnFg))
+				}
+			})
+		})
+
+		// Clean Playback Controls Row
 		ui.Row().Style(replayRow).Children(func() {
-			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).OnClick(func() {
+			ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).OnClick(func() {
 				state.Store.Prev()
 				state.RefreshFromStore()
+			}).Children(func() {
+				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 			})
-			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayNext }).OnClick(func() {
+			ui.Row().Style(stylePrimaryPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayNext }).OnClick(func() {
 				state.Store.Next()
 				state.RefreshFromStore()
+			}).Children(func() {
+				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayNext }).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
 			})
-			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayReset }).OnClick(func() {
+			ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayReset }).OnClick(func() {
 				state.Store.Reset()
 				state.RefreshFromStore()
+			}).Children(func() {
+				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayReset }).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 			})
 			ui.Spacer()
-			ui.Button(func() string { return copyFor(state.Lang.Get()).ReplayClose }).OnClick(func() {
+			ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayClose }).OnClick(func() {
 				if state.OnClearOverlay != nil {
 					state.OnClearOverlay()
 				}
 				if state.OnClose != nil {
 					state.OnClose()
 				}
+			}).Children(func() {
+				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayClose }).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 			})
 		})
 	})

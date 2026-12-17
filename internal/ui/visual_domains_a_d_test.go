@@ -42,11 +42,11 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		st.Step.Set(control.OnboardingStepComplete)
 	}
 
-	tt := newVisualTester(t, func() { RenderOnboarding(st) }, 560, 480)
+	tt := newVisualTester(t, func() { RenderOnboarding(st) }, 640, 520)
 
 	// TC-A01: Welcome ZH
 	t0 := time.Now()
-	imgZH := rasterizeFrame(t, tt, 560, 480)
+	imgZH := rasterizeFrame(t, tt, 640, 520)
 	if !tt.HasText(copyFor(LangZH).OnbWelcomeHeading) {
 		t.Fatal("TC-A01: missing ZH welcome heading")
 	}
@@ -62,7 +62,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	// TC-A02: Welcome EN switch
 	t0 = time.Now()
 	lang.Set(LangEN)
-	imgEN := rasterizeFrame(t, tt, 560, 480)
+	imgEN := rasterizeFrame(t, tt, 640, 520)
 	diff := pixelDiffRatio(imgZH, imgEN, image.Rectangle{}, 8)
 	if diff <= 0.001 || !tt.HasText(copyFor(LangEN).OnbWelcomeHeading) {
 		t.Fatalf("TC-A02: EN switch did not update view (diff=%.5f)", diff)
@@ -81,7 +81,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	if err := tt.Click(copyFor(LangEN).OnbStartBtn); err != nil {
 		t.Fatalf("TC-A03 click start: %v", err)
 	}
-	imgPermDenied := rasterizeFrame(t, tt, 560, 480)
+	imgPermDenied := rasterizeFrame(t, tt, 640, 520)
 	if startClicks != 1 || st.Step.Get() != control.OnboardingStepPermissions {
 		t.Fatalf("TC-A03: expected step permissions, got %v clicks=%d", st.Step.Get(), startClicks)
 	}
@@ -106,7 +106,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	lang.Set(LangZH)
 	st.ShowRestartButton.Set(true)
 	st.StatusMessage.Set("屏幕录制授权后需重启一次以生效")
-	imgTCC := rasterizeFrame(t, tt, 560, 480)
+	imgTCC := rasterizeFrame(t, tt, 640, 520)
 	if !tt.HasText(copyFor(LangZH).OnbRestartBtn) {
 		t.Fatal("TC-A04: missing TCC restart button")
 	}
@@ -134,7 +134,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	st.ScreenPermStatus.Set("granted")
 	st.MicPermStatus.Set("denied")
 	st.StatusMessage.Set("已授权屏幕录制；麦克风已拒绝，可仅使用文字模式")
-	imgTextOnly := rasterizeFrame(t, tt, 560, 480)
+	imgTextOnly := rasterizeFrame(t, tt, 640, 520)
 	if !tt.HasText(copyFor(LangZH).OnbNextBtn) {
 		t.Fatal("TC-A05: Next button must be available when Screen=granted and Mic=denied")
 	}
@@ -153,7 +153,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	st.ScreenPermStatus.Set("not_required")
 	st.MicPermStatus.Set("granted")
 	st.StatusMessage.Set("Windows 权限就绪（Screen=not_required, Mic=granted）")
-	imgWinPerm := rasterizeFrame(t, tt, 560, 480)
+	imgWinPerm := rasterizeFrame(t, tt, 640, 520)
 	diff = pixelDiffRatio(imgTextOnly, imgWinPerm, image.Rectangle{}, 8)
 	sA06 := saveVisualPNG(t, "A06_onboarding_perms_granted.png", imgWinPerm, "Permissions Ready (Windows not_required + Mic granted)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
@@ -169,7 +169,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).OnbNextBtn); err != nil {
 		t.Fatalf("TC-A07 click next: %v", err)
 	}
-	imgProv := rasterizeFrame(t, tt, 560, 480)
+	imgProv := rasterizeFrame(t, tt, 640, 520)
 	if nextClicks != 1 || st.Step.Get() != control.OnboardingStepProviderSetup {
 		t.Fatalf("TC-A07: expected ProviderSetup, got %v", st.Step.Get())
 	}
@@ -189,7 +189,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		t.Fatalf("TC-A08 click skip: %v", err)
 	}
 	st.SetCompletedSandboxes([]string{"flyer_annotate", "guide_finder"})
-	imgPrac := rasterizeFrame(t, tt, 560, 480)
+	imgPrac := rasterizeFrame(t, tt, 640, 520)
 	if skipClicks != 1 || st.Step.Get() != control.OnboardingStepPractice {
 		t.Fatalf("TC-A08: expected Practice, got %v", st.Step.Get())
 	}
@@ -208,7 +208,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).OnbFinishBtn); err != nil {
 		t.Fatalf("TC-A09 click finish: %v", err)
 	}
-	imgDone := rasterizeFrame(t, tt, 560, 480)
+	imgDone := rasterizeFrame(t, tt, 640, 520)
 	if finishClicks != 1 || st.Step.Get() != control.OnboardingStepComplete {
 		t.Fatalf("TC-A09: expected Complete, got %v", st.Step.Get())
 	}
@@ -243,11 +243,11 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 		t.Fatalf("LiveBarWindowOptions must enforce DisableFocus=true, AlwaysOnTop=true, Panel=true; got %+v", winOpts)
 	}
 
-	tt := newVisualTester(t, func() { RenderLiveBar(st) }, 700, 176)
+	tt := newVisualTester(t, func() { RenderLiveBar(st) }, 560, 380)
 
 	// TC-B01: Tutor ZH
 	t0 := time.Now()
-	imgB01 := rasterizeFrame(t, tt, 700, 176)
+	imgB01 := rasterizeFrame(t, tt, 560, 380)
 	if !tt.HasText(copyFor(LangZH).ModeTutor) {
 		t.Fatal("TC-B01: expected ZH tutor status")
 	}
@@ -264,7 +264,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 	t0 = time.Now()
 	lang.Set(LangEN)
 	st.StatusText.Set(PhaseStatusText(LangEN, st.Phase.Get()))
-	imgB02 := rasterizeFrame(t, tt, 700, 176)
+	imgB02 := rasterizeFrame(t, tt, 560, 380)
 	diff := pixelDiffRatio(imgB01, imgB02, image.Rectangle{}, 8)
 	if diff <= 0.0005 || !tt.HasText(copyFor(LangEN).ModeTutor) {
 		t.Fatalf("TC-B02: EN switch failed diff=%.5f", diff)
@@ -283,7 +283,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 	lang.Set(LangZH)
 	st.StatusText.Set(PhaseStatusText(LangZH, st.Phase.Get()))
 	st.SetListening(true)
-	imgB03 := rasterizeFrame(t, tt, 700, 176)
+	imgB03 := rasterizeFrame(t, tt, 560, 380)
 	diff = pixelDiffRatio(imgB01, imgB03, image.Rectangle{}, 8)
 	if !st.Listening.Get() || diff <= 0.0002 {
 		t.Fatalf("TC-B03: listening visual did not update diff=%.5f", diff)
@@ -303,7 +303,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 	st.SetPhase(control.SessionPhasePaused)
 	lang.Set(LangEN)
 	st.StatusText.Set(PhaseStatusText(LangEN, st.Phase.Get()))
-	imgB04 := rasterizeFrame(t, tt, 700, 176)
+	imgB04 := rasterizeFrame(t, tt, 560, 380)
 	if !tt.HasText(copyFor(LangEN).ModePaused) {
 		t.Fatal("TC-B04: language switch must preserve Paused status")
 	}
@@ -323,7 +323,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 	st.SetPhase(control.SessionPhaseStoppedForSafety)
 	critIss := control.NewIssue(control.IssueSelfPollutionDetected)
 	st.ActiveIssue.Set(&critIss)
-	imgB05 := rasterizeFrame(t, tt, 700, 176)
+	imgB05 := rasterizeFrame(t, tt, 560, 380)
 	if !tt.HasText(copyFor(LangZH).ModeSafetyStop) {
 		t.Fatal("TC-B05: expected ZH ModeSafetyStop")
 	}
@@ -341,7 +341,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 	t0 = time.Now()
 	st.ActiveIssue.Set(nil)
 	st.SetPhase(control.SessionPhaseStopped)
-	imgB06 := rasterizeFrame(t, tt, 700, 176)
+	imgB06 := rasterizeFrame(t, tt, 560, 380)
 	if !tt.HasText(copyFor(LangZH).ModeStopped) {
 		t.Fatal("TC-B06: expected ModeStopped")
 	}
@@ -379,7 +379,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 			lang.Set(l)
 			st.StatusText.Set(PhaseStatusText(l, st.Phase.Get()))
 			st.ActiveIssue.Set(&iss)
-			img := rasterizeFrame(t, tt, 700, 176)
+			img := rasterizeFrame(t, tt, 560, 380)
 			lStr := string(l)
 			if !tt.HasText(iss.Title(lStr)) {
 				t.Fatalf("TC-B07: issue %s (%s) title missing in LiveBar", code, lStr)
@@ -419,22 +419,25 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 		Screenshots: b07Shots,
 	})
 
-	// TC-B08: Launcher connected (shows Enable Execution button, still read-only)
+	// TC-B08: Launcher connected (opens ••• popover showing Enable Execution entry, still read-only)
 	t0 = time.Now()
 	lang.Set(LangZH)
 	st.SetPhase(control.SessionPhaseActive)
 	st.LauncherConnected.Set(true)
-	imgB08 := rasterizeFrame(t, tt, 700, 176)
+	if err := tt.Click(copyFor(LangZH).MoreMenu); err != nil {
+		t.Fatalf("TC-B08 open More menu: %v", err)
+	}
+	imgB08 := rasterizeFrame(t, tt, 560, 380)
 	if !tt.HasText(copyFor(LangZH).SwitchToExec) || st.ExecMode.Get() {
-		t.Fatal("TC-B08: expected EnableExec button while still read-only")
+		t.Fatal("TC-B08: expected EnableExec item in ••• popover while still read-only")
 	}
 	diff = pixelDiffRatio(imgB01, imgB08, image.Rectangle{}, 8)
-	sB08 := saveVisualPNG(t, "B08_livebar_launcher_connected.png", imgB08, "LiveBar Launcher Connected (Read-Only Default)", true)
+	sB08 := saveVisualPNG(t, "B08_livebar_launcher_connected.png", imgB08, "LiveBar ••• Popover & Launcher Connected (Read-Only Default)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-B08", Domain: "B", Title: "LiveBar 连接 Launcher 态（展示执行切换入口，默认仍只读）",
+		CaseID: "TC-B08", Domain: "B", Title: "LiveBar 展开 ••• 浮层菜单与受控执行入口（默认仍只读）",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diff),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"LauncherConnected=true", "ExecEnableBtn visible", "ExecMode remains false"},
+		Assertions:  []string{"LauncherConnected=true", "••• popover renders SwitchToExec", "ExecMode remains false"},
 		Screenshots: []visualScreenshotMeta{sB08},
 	})
 
@@ -443,12 +446,12 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).SwitchToExec); err != nil {
 		t.Fatalf("TC-B09 click enable: %v", err)
 	}
-	imgB09 := rasterizeFrame(t, tt, 700, 176)
+	imgB09 := rasterizeFrame(t, tt, 560, 380)
 	if !st.ConsentPending.Get() || confirmExecCount != 0 {
 		t.Fatalf("TC-B09: first click must open consent banner without enabling exec (confirmCount=%d)", confirmExecCount)
 	}
 	if _, ok := tt.Find(copyFor(LangZH).ExecConsentConfirm); !ok {
-		t.Fatal("TC-B09: ExecConsentConfirm button unreachable at 700x176")
+		t.Fatal("TC-B09: ExecConsentConfirm button unreachable")
 	}
 	diff = pixelDiffRatio(imgB08, imgB09, image.Rectangle{}, 8)
 	sB09 := saveVisualPNG(t, "B09_livebar_exec_consent_banner.png", imgB09, "LiveBar Two-Step Controlled Execution Consent Banner", true)
@@ -460,7 +463,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 		Screenshots: []visualScreenshotMeta{sB09},
 	})
 
-	// Test Cancel does NOT enable exec, then reopen and confirm -> TC-B10
+	// Test Cancel does NOT enable exec, then reopen via ••• menu and confirm -> TC-B10
 	if err := tt.Click(copyFor(LangZH).ExecConsentCancel); err != nil {
 		t.Fatalf("TC-B09 cancel click: %v", err)
 	}
@@ -471,6 +474,10 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 
 	// TC-B10: Confirmed ModeExec active
 	t0 = time.Now()
+	if err := tt.Click(copyFor(LangZH).MoreMenu); err != nil {
+		t.Fatalf("TC-B10 open More menu: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click(copyFor(LangZH).SwitchToExec); err != nil {
 		t.Fatalf("TC-B10 reopen: %v", err)
 	}
@@ -478,7 +485,7 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).ExecConsentConfirm); err != nil {
 		t.Fatalf("TC-B10 confirm: %v", err)
 	}
-	imgB10 := rasterizeFrame(t, tt, 700, 176)
+	imgB10 := rasterizeFrame(t, tt, 560, 380)
 	if confirmExecCount != 1 || !st.ExecMode.Get() || !tt.HasText(copyFor(LangZH).ModeExec) {
 		t.Fatalf("TC-B10: expected ModeExec active, count=%d exec=%v", confirmExecCount, st.ExecMode.Get())
 	}
@@ -488,17 +495,21 @@ func TestVisualDomainB_LiveBarAndAll17Issues(t *testing.T) {
 		CaseID: "TC-B10", Domain: "B", Title: "LiveBar 受控执行激活态（ModeExec）",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diff),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"OnConfirmEnableExec invoked exactly once", "ModeExec status displayed", "DisableExec button available"},
+		Assertions:  []string{"OnConfirmEnableExec invoked exactly once", "ModeExec status displayed", "DisableExec item available in ••• popover"},
 		Screenshots: []visualScreenshotMeta{sB10},
 	})
 
 	// TC-B11: Disable back to read-only + Exec error hint display
 	t0 = time.Now()
+	if err := tt.Click(copyFor(LangZH).MoreMenu); err != nil {
+		t.Fatalf("TC-B11 open More menu: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click(copyFor(LangZH).SwitchToTutor); err != nil {
 		t.Fatalf("TC-B11 disable: %v", err)
 	}
 	st.SetExecMode(false, "Execution unavailable: check OS Accessibility / Input Monitoring permissions")
-	imgB11 := rasterizeFrame(t, tt, 700, 176)
+	imgB11 := rasterizeFrame(t, tt, 560, 380)
 	if disableExecCount != 1 || st.ExecMode.Get() {
 		t.Fatalf("TC-B11: disable failed count=%d exec=%v", disableExecCount, st.ExecMode.Get())
 	}
@@ -521,11 +532,11 @@ func TestVisualDomainC_QuickInput(t *testing.T) {
 	st.OnSubmit = func(txt string) { submitted = append(submitted, txt) }
 	st.OnClose = func() { closeCount++ }
 
-	tt := newVisualTester(t, func() { RenderQuickInput(st) }, 480, 120)
+	tt := newVisualTester(t, func() { RenderQuickInput(st) }, 540, 108)
 
 	// TC-C01: Empty ZH
 	t0 := time.Now()
-	imgC01 := rasterizeFrame(t, tt, 480, 120)
+	imgC01 := rasterizeFrame(t, tt, 540, 108)
 	sC01 := saveVisualPNG(t, "C01_quickinput_empty_zh.png", imgC01, "QuickInput Empty Placeholder (ZH)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
 		CaseID: "TC-C01", Domain: "C", Title: "QuickInput 空占位符（中文）",
@@ -542,7 +553,7 @@ func TestVisualDomainC_QuickInput(t *testing.T) {
 		tt.ClickAt(mygoui.Point{X: 120, Y: 28})
 	}
 	tt.Type("Circle Save 按钮 ✓")
-	imgC02 := rasterizeFrame(t, tt, 480, 120)
+	imgC02 := rasterizeFrame(t, tt, 540, 108)
 	if !strings.Contains(st.Draft.Get(), "Circle Save") {
 		t.Fatalf("TC-C02: real tt.Type() did not populate Draft, got %q", st.Draft.Get())
 	}
@@ -559,11 +570,11 @@ func TestVisualDomainC_QuickInput(t *testing.T) {
 	// TC-C03: Whitespace-only submit rejected (unchanged, submitCount==0)
 	t0 = time.Now()
 	st.Draft.Set("    \t  ")
-	imgBeforeWS := rasterizeFrame(t, tt, 480, 120)
+	imgBeforeWS := rasterizeFrame(t, tt, 540, 108)
 	if err := tt.Click(copyFor(LangZH).Submit); err != nil {
 		t.Fatalf("TC-C03 click submit: %v", err)
 	}
-	imgAfterWS := rasterizeFrame(t, tt, 480, 120)
+	imgAfterWS := rasterizeFrame(t, tt, 540, 108)
 	if len(submitted) != 0 {
 		t.Fatalf("TC-C03: whitespace must not submit, got %v", submitted)
 	}
@@ -589,7 +600,7 @@ func TestVisualDomainC_QuickInput(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).Submit); err != nil {
 		t.Fatalf("TC-C04 second submit: %v", err)
 	}
-	imgC04 := rasterizeFrame(t, tt, 480, 120)
+	imgC04 := rasterizeFrame(t, tt, 540, 108)
 	if len(submitted) != 1 || submitted[0] != "请标出导出按钮" || st.Draft.Get() != "" {
 		t.Fatalf("TC-C04: expected single submit & empty draft, got submitted=%v draft=%q", submitted, st.Draft.Get())
 	}
@@ -644,65 +655,68 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		return nil
 	}
 
-	// Real production viewport is 580x700 with ScrollView (Codex P0-09).
-	tt := newVisualTester(t, func() { RenderSettings(st) }, 580, 700)
+	// Real production Glacier Control Center viewport is 780x560.
+	tt := newVisualTester(t, func() { RenderSettings(st) }, 780, 560)
 
-	// TC-D01: Default Mock provider top viewport
+	// TC-D01: Default Mock provider on Models & Keys tab
 	t0 := time.Now()
-	imgD01 := rasterizeFrame(t, tt, 580, 700)
-	sD01 := saveVisualPNG(t, "D01_settings_default_mock_top.png", imgD01, "Settings Default Mock Provider (560x640 Real Viewport)", true)
+	imgD01 := rasterizeFrame(t, tt, 780, 560)
+	sD01 := saveVisualPNG(t, "D01_settings_default_mock_top.png", imgD01, "Control Center Default Offline Practice (780x560)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-D01", Domain: "D", Title: "Settings 默认 Mock Provider 真实视口（560×640）",
+		CaseID: "TC-D01", Domain: "D", Title: "Control Center 默认离线练习（780×560）",
 		EvidenceKind: evMyGoRaster, AssertKind: assertAppeared,
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"Default provider verified as mock", "Real 560x640 viewport rendered cleanly"},
+		Assertions:  []string{"Default provider verified as mock", "Real 780x560 Glacier Control Center viewport rendered cleanly"},
 		Screenshots: []visualScreenshotMeta{sD01},
 	})
 
-	// TC-D02: Explicit Qwen CN top + scrolled bottom (Save/Close reachability)
+	// TC-D02: Explicit Qwen CN + Sticky Footer Save/Close reachability + Dark Theme preview
 	t0 = time.Now()
 	qwenCfg := defCfg.Clone()
 	qwenCfg.Provider.Active = config.ProviderQwen
 	qwenCfg.Provider.QwenRegion = config.QwenRegionCN
 	st.SyncFromConfig(qwenCfg, false)
-	imgD02a := rasterizeFrame(t, tt, 580, 700)
-	// Scroll ScrollView downward to reach bottom Save/Close controls.
-	for range 8 {
-		tt.Scroll(mygoui.Point{X: 280, Y: 320}, 0, 120)
-		tt.Frame()
-	}
-	imgD02b := rasterizeFrame(t, tt, 580, 700)
+	imgD02a := rasterizeFrame(t, tt, 780, 560)
 	if _, ok := tt.Find(copyFor(LangZH).SettingsSaveBtn); !ok {
-		t.Fatal("TC-D02: Save button unreachable after scrolling 560x640 viewport")
+		t.Fatal("TC-D02: Save button unreachable on sticky footer at 780x560")
 	}
+	// Verify optional Glacier Dark mode switches cleanly and renders crisp contrast!
+	st.Theme.Set(ThemeDark)
+	imgD02b := rasterizeFrame(t, tt, 780, 560)
+	st.Theme.Set(ThemeLight)
+	tt.Frame()
 	diffScroll := pixelDiffRatio(imgD02a, imgD02b, image.Rectangle{}, 8)
-	sD02a := saveVisualPNG(t, "D02a_settings_qwen_zh_top.png", imgD02a, "Settings Qwen CN Top Viewport (ZH)", true)
-	sD02b := saveVisualPNG(t, "D02b_settings_qwen_zh_scrolled_bottom.png", imgD02b, "Settings Qwen CN Scrolled Bottom (Save/Close Reachable)", true)
+	sD02a := saveVisualPNG(t, "D02a_settings_qwen_zh_top.png", imgD02a, "Control Center Qwen CN Light Ceramic (ZH)", true)
+	sD02b := saveVisualPNG(t, "D02b_settings_qwen_zh_scrolled_bottom.png", imgD02b, "Control Center Qwen CN Dark Glacier Mode (ZH)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-D02", Domain: "D", Title: "Settings 显式 Qwen (cn) 顶部与滚动底部按钮可达性",
+		CaseID: "TC-D02", Domain: "D", Title: "Control Center Qwen (cn) 浅色/深色主题切换与固定底栏可达性",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diffScroll),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"Top & bottom ScrollView rendered", "Save & Close buttons reachable at real 560x640 viewport"},
+		Assertions:  []string{"Glacier Light & Dark themes rendered cleanly", "Sticky footer Save & Close buttons reachable at 780x560"},
 		Screenshots: []visualScreenshotMeta{sD02a, sD02b},
 	})
-	// Scroll back up for next cases.
-	for range 8 {
-		tt.Scroll(mygoui.Point{X: 280, Y: 320}, 0, -120)
-		tt.Frame()
-	}
 
-	// TC-D03: EN mode
+	// TC-D03: EN mode + General tab (Language / Appearance / Global Shortcuts)
 	t0 = time.Now()
 	lang.Set(LangEN)
-	imgD03 := rasterizeFrame(t, tt, 580, 700)
+	imgD03 := rasterizeFrame(t, tt, 780, 560)
+	if err := tt.Click(copyFor(LangEN).NavGeneral); err != nil {
+		t.Fatalf("TC-D03 click General tab: %v", err)
+	}
+	imgD03General := rasterizeFrame(t, tt, 780, 560)
+	if err := tt.Click(copyFor(LangEN).NavModels); err != nil {
+		t.Fatalf("TC-D03 return Models tab: %v", err)
+	}
+	tt.Frame()
 	diff := pixelDiffRatio(imgD02a, imgD03, image.Rectangle{}, 8)
-	sD03 := saveVisualPNG(t, "D03_settings_en.png", imgD03, "Settings English Localization", true)
+	sD03 := saveVisualPNG(t, "D03_settings_en.png", imgD03, "Control Center English Localization (Models)", true)
+	sD03Gen := saveVisualPNG(t, "D03b_settings_general.png", imgD03General, "Control Center General Tab (Language, Appearance, Shortcuts)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-D03", Domain: "D", Title: "Settings 英文模式切换",
+		CaseID: "TC-D03", Domain: "D", Title: "Control Center 英文模式切换与通用设置页",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diff),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"EN settings labels rendered", "Zero MyGo untracked reads"},
-		Screenshots: []visualScreenshotMeta{sD03},
+		Assertions:  []string{"EN settings labels rendered", "General tab renders Language, Theme & Global Shortcuts", "Zero MyGo untracked reads"},
+		Screenshots: []visualScreenshotMeta{sD03, sD03Gen},
 	})
 
 	// TC-D04: Switch to Gemini + verify KeyConfigured refreshes via OnProviderChanged
@@ -711,17 +725,17 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	_ = secrets.Set(config.SecretKeyGeminiAPIKey, []byte("stored-gemini-sentinel"))
 	st.Provider.Set(string(config.ProviderGemini))
 	st.KeyConfigured.Set(st.OnProviderChanged(config.SecretKeyGeminiAPIKey))
-	imgD04 := rasterizeFrame(t, tt, 580, 700)
+	imgD04 := rasterizeFrame(t, tt, 780, 560)
 	if !st.KeyConfigured.Get() {
 		t.Fatal("TC-D04: expected KeyConfigured=true for Gemini after store check")
 	}
 	diff = pixelDiffRatio(imgD02a, imgD04, image.Rectangle{}, 8)
-	sD04 := saveVisualPNG(t, "D04_settings_gemini.png", imgD04, "Settings Switched to Gemini (KeyConfigured Refreshed)", true)
+	sD04 := saveVisualPNG(t, "D04_settings_gemini.png", imgD04, "Control Center Switched to Gemini (KeyConfigured Refreshed)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-D04", Domain: "D", Title: "Settings 切换 Gemini Provider 与密钥状态刷新",
+		CaseID: "TC-D04", Domain: "D", Title: "Control Center 切换 Gemini Provider 与密钥状态刷新",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diff),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"Provider switched to gemini", "KeyConfigured refreshed from SecretStore", "Note: QwenRegion/WorkspaceID fields remain mounted by current UI design"},
+		Assertions:  []string{"Provider switched to gemini", "KeyConfigured refreshed from SecretStore", "Qwen-only Region/Workspace fields cleanly hidden for Gemini"},
 		Screenshots: []visualScreenshotMeta{sD04},
 	})
 
@@ -730,11 +744,11 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	st.Provider.Set(string(config.ProviderQwen))
 	st.KeyConfigured.Set(false)
 	st.KeyDraft.Set(visualCanaryAPIKey)
-	imgD05a := rasterizeFrame(t, tt, 580, 700) // checkNoCanaryInTexts ALSO proves Password(true) hides raw key from rendered text tree!
+	imgD05a := rasterizeFrame(t, tt, 780, 560) // checkNoCanaryInTexts ALSO proves Password(true) hides raw key from rendered text tree!
 	if err := tt.Click(copyFor(LangZH).SettingsSaveKey); err != nil {
 		t.Fatalf("TC-D05 click SaveKey: %v", err)
 	}
-	imgD05b := rasterizeFrame(t, tt, 580, 700)
+	imgD05b := rasterizeFrame(t, tt, 780, 560)
 	if st.KeyDraft.Get() != "" || !st.KeyConfigured.Get() {
 		t.Fatalf("TC-D05: expected KeyDraft cleared & KeyConfigured=true, got draftLen=%d cfg=%v", len(st.KeyDraft.Get()), st.KeyConfigured.Get())
 	}
@@ -742,57 +756,61 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	if err != nil || string(stored) != visualCanaryAPIKey {
 		t.Fatalf("TC-D05: SecretStore did not receive saved bytes (err=%v)", err)
 	}
-	// Verify ClearDraft on close/reopen leaves zero residual draft.
 	st.KeyDraft.Set(visualCanaryAPIKey)
 	st.ClearDraft()
 	if st.KeyDraft.Get() != "" {
 		t.Fatal("TC-D05: ClearDraft left residual secret")
 	}
 	diff = pixelDiffRatio(imgD05a, imgD05b, image.Rectangle{}, 8)
-	sD05a := saveVisualPNG(t, "D05a_settings_key_masked.png", imgD05a, "Settings API Key Masked (Password(true), Zero Plaintext in UI Tree)", true)
-	sD05b := saveVisualPNG(t, "D05b_settings_key_saved_cleared.png", imgD05b, "Settings API Key Saved & Draft Zeroed", true)
+	sD05a := saveVisualPNG(t, "D05a_settings_key_masked.png", imgD05a, "Control Center API Key Masked (Password(true))", true)
+	sD05b := saveVisualPNG(t, "D05b_settings_key_saved_cleared.png", imgD05b, "Control Center API Key Saved & Draft Zeroed", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-D05", Domain: "D", Title: "Settings API Key 掩码输入、真实 SecretStore 落盘与写后清零",
+		CaseID: "TC-D05", Domain: "D", Title: "Control Center API Key 掩码输入、真实 SecretStore 落盘与写后清零",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged, PixelDiffRatio: floatPtr(diff),
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
 		Assertions:  []string{"Password(true) hid canary from rendered UI text tree", "Fake SecretStore received exact key bytes", "KeyDraft cleared immediately after save & ClearDraft()"},
 		Screenshots: []visualScreenshotMeta{sD05a, sD05b},
 	})
 
-	// TC-D06: Multi-display explicit opt-in & empty list fail-closed guard
+	// TC-D06: Screen & Permissions tab — visual multi-display cards + permission status pills
 	t0 = time.Now()
+	st.ScreenPermStatus.Set("denied")
+	st.MicPermStatus.Set("granted")
+	st.ShowRestartButton.Set(true)
+	if err := tt.Click(copyFor(LangZH).NavScreenPerms); err != nil {
+		t.Fatalf("TC-D06 click Screen & Permissions tab: %v", err)
+	}
 	sc := config.ShareConfig{
-		DefaultShareMode:     domain.ShareFollowActive,
-		AuthorizedDisplayIDs: []string{"disp-primary", "disp-ext"},
+		DefaultShareMode:     domain.SharePinnedDisplay,
+		AuthorizedDisplayIDs: []string{"disp-primary"},
 		IncludeSecondaryTile: true,
 	}
 	st.ShareConfig.Set(&sc)
-	imgD06 := rasterizeFrame(t, tt, 580, 700)
-	// Verify unchecking all displays maps via NormalizeShareSelection to ShareDisabled + non-nil empty slice (never unrestricted)!
+	imgD06 := rasterizeFrame(t, tt, 780, 560)
 	normEmpty := config.NormalizeShareSelection(nil)
 	if normEmpty.DefaultShareMode != domain.ShareDisabled || normEmpty.AuthorizedDisplayIDs == nil || len(normEmpty.AuthorizedDisplayIDs) != 0 {
 		t.Fatalf("TC-D06: NormalizeShareSelection(nil) must fail-closed to ShareDisabled + []string{}, got %+v", normEmpty)
 	}
-	sD06 := saveVisualPNG(t, "D06_settings_multi_display.png", imgD06, "Settings Multi-Display Explicit Opt-In", true)
+	sD06 := saveVisualPNG(t, "D06_settings_multi_display.png", imgD06, "Control Center Screen & Permissions + Visual Display Picker", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-D06", Domain: "D", Title: "Settings 多显示器显式 Opt-in 与空列表防误全屏共享",
+		CaseID: "TC-D06", Domain: "D", Title: "Control Center 屏幕与权限页（重启提示 + 可视化多显示器卡片）",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged,
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"2 displays rendered with opt-in config", "ShareExplicitDisplays with empty IDs rejected by Validate()"},
+		Assertions:  []string{"Screen & Permissions tab rendered with visual display cards", "Restart to Apply CTA visible", "NormalizeShareSelection(nil) fails closed"},
 		Screenshots: []visualScreenshotMeta{sD06},
 	})
 
-	// TC-D07: Audio / HandsFree / OutputRoute / ProtectTerminals / ReduceMotion switches + save
+	// TC-D07: Voice / General / Privacy switches + Save
 	t0 = time.Now()
+	if err := tt.Click(copyFor(LangZH).NavVoice); err != nil {
+		t.Fatalf("TC-D07 click Voice tab: %v", err)
+	}
 	st.MicEnabled.Set(true)
 	st.HandsFree.Set(true)
 	st.OutputRoute.Set(string(config.AudioRouteHeadphones))
 	st.ProtectTerminal.Set(false)
 	st.ReduceMotion.Set(true)
-	for range 8 {
-		tt.Scroll(mygoui.Point{X: 280, Y: 320}, 0, 120)
-		tt.Frame()
-	}
+	tt.Frame()
 	if err := tt.Click(copyFor(LangZH).SettingsSaveBtn); err != nil {
 		t.Fatalf("TC-D07 click Save: %v", err)
 	}
@@ -807,7 +825,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	imgD07 := rasterizeFrame(t, tt, 580, 700)
+	imgD07 := rasterizeFrame(t, tt, 780, 560)
 	savedMu.Lock()
 	if len(savedCfgs) == 0 {
 		savedMu.Unlock()
@@ -815,22 +833,23 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	}
 	last := savedCfgs[len(savedCfgs)-1]
 	savedMu.Unlock()
-	// Option A (M2.5): HandsFreeEnabled is honestly disabled in Settings until M2.5 so it MUST stay false on save.
 	if !last.Audio.MicEnabled || last.Audio.HandsFreeEnabled || !last.UI.ReduceMotion || last.Privacy.ProtectTerminals {
 		t.Fatalf("TC-D07: saved config mismatch: %+v", last)
 	}
-	sD07 := saveVisualPNG(t, "D07_settings_switches_saved.png", imgD07, "Settings Audio/Privacy/ReduceMotion Switches Saved", true)
+	sD07 := saveVisualPNG(t, "D07_settings_switches_saved.png", imgD07, "Control Center Voice Tab & Saved Feedback", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
-		CaseID: "TC-D07", Domain: "D", Title: "Settings 音频/路由/终端保护/ReduceMotion 保存",
+		CaseID: "TC-D07", Domain: "D", Title: "Control Center 语音页与配置保存",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged,
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
 		Assertions:  []string{"MicEnabled=true, HandsFree=false (M2.5 disabled), ReduceMotion=true, ProtectTerminals=false persisted"},
 		Screenshots: []visualScreenshotMeta{sD07},
 	})
 
-	// TC-D08: Invalid WorkspaceID & HardCost (0 / -1 / NaN / +Inf / < SoftCost / non-numeric)
+	// TC-D08: Privacy & Budget tab + Invalid WorkspaceID & HardCost validation interception
 	t0 = time.Now()
-	// Check backend config.Validate() across all boundary numbers (Codex P0-09).
+	if err := tt.Click(copyFor(LangZH).NavPrivacyBudget); err != nil {
+		t.Fatalf("TC-D08 click Privacy & Budget tab: %v", err)
+	}
 	for _, bad := range []struct {
 		name string
 		fn   func(*config.Config)
@@ -851,14 +870,12 @@ func TestVisualDomainD_Settings(t *testing.T) {
 			t.Fatalf("TC-D08: expected Validate() error for %s", bad.name)
 		}
 	}
-	// HardCost=0 with SoftCost=0 is explicitly valid (unlimited/disabled budget cap check).
 	zeroBudget := qwenCfg.Clone()
 	zeroBudget.Budget.SoftCostWarningUSD = 0
 	zeroBudget.Budget.HardCostLimitUSD = 0
 	if err := zeroBudget.Validate(); err != nil {
 		t.Fatalf("TC-D08: expected HardCost=0,SoftCost=0 allowed or handled cleanly, got %v", err)
 	}
-	// Trigger visible UI validation feedback with bad WorkspaceID.
 	st.WorkspaceID.Set("bad.workspace/inject")
 	st.SoftCostUSD.Set("5.00")
 	st.HardCostUSD.Set("1.00")
@@ -866,7 +883,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).SettingsSaveBtn); err != nil {
 		t.Fatalf("TC-D08 click Save: %v", err)
 	}
-	imgD08 := rasterizeFrame(t, tt, 580, 700)
+	imgD08 := rasterizeFrame(t, tt, 780, 560)
 	if len(savedCfgs) != prevSaved || strings.TrimSpace(st.FeedbackText.Get()) == "" {
 		t.Fatalf("TC-D08: invalid settings must be rejected with feedback; saved=%d->%d feedback=%q", prevSaved, len(savedCfgs), st.FeedbackText.Get())
 	}

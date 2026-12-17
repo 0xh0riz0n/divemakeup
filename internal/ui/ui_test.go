@@ -26,16 +26,25 @@ func TestLiveBarHoldToTalkSharedLanguageAndStopNotification(t *testing.T) {
 	lb.OnAbortPTT = func() { abortCount++ }
 	lb.OnTogglePTT = func(v bool) { pttStates = append(pttStates, v) }
 
-	tester := mygoui.NewTester(func() { RenderLiveBar(lb) }, 560, 80)
+	tester := mygoui.NewTester(func() { RenderLiveBar(lb) }, liveBarWindowWidth, 340)
 	defer tester.Close()
 
-	// Audit P1-3 / P0-10: Dead permanently-disabled "Window (Soon)" placeholder is removed; Hide button exists.
+	// Dead permanently-disabled "Window (Soon)" placeholder is removed; Hide lives cleanly inside ••• More popover.
 	if _, ok := tester.Find("单窗(敬请期待)"); ok {
 		t.Fatal("dead single-window placeholder button must not clutter LiveBar")
 	}
-	if _, ok := tester.Find("隐藏"); !ok {
-		t.Fatal("expected Hide LiveBar button in ZH")
+	if err := tester.Click("更多"); err != nil {
+		t.Fatalf("open More menu in ZH: %v", err)
 	}
+	tester.Frame()
+	if _, ok := tester.Find("隐藏悬浮条"); !ok {
+		t.Fatal("expected Hide LiveBar item in ZH More menu")
+	}
+	// Close menu before testing PTT press/release.
+	if err := tester.Click("更多"); err != nil {
+		t.Fatalf("close More menu: %v", err)
+	}
+	tester.Frame()
 
 	// True hold-to-talk via Press / Release.
 	pttRect, ok := tester.Find("按住说话")
@@ -63,19 +72,32 @@ func TestLiveBarHoldToTalkSharedLanguageAndStopNotification(t *testing.T) {
 			lb.Listening.Get(), abortCount, pttStates)
 	}
 
-	// Switch language ZH -> EN and verify QuickInput shares the exact same Signal.
-	if err := tester.Click("EN"); err != nil {
+	// Switch language ZH -> EN via More menu and verify QuickInput shares the exact same Signal.
+	if err := tester.Click("更多"); err != nil {
+		t.Fatalf("open More menu to switch lang: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("Switch to English"); err != nil {
 		t.Fatalf("click EN switch: %v", err)
 	}
+	tester.Frame()
 	if lb.Lang.Get() != LangEN || qi.Lang.Get() != LangEN {
 		t.Fatalf("expected shared LangEN, got lb=%s qi=%s", lb.Lang.Get(), qi.Lang.Get())
 	}
 	if _, ok := tester.Find("Window (Soon)"); ok {
 		t.Fatal("dead single-window placeholder button must not clutter LiveBar in EN")
 	}
-	if _, ok := tester.Find("Hide"); !ok {
-		t.Fatal("expected Hide LiveBar button in EN")
+	if err := tester.Click("More"); err != nil {
+		t.Fatalf("open More menu in EN: %v", err)
 	}
+	tester.Frame()
+	if _, ok := tester.Find("Hide LiveBar"); !ok {
+		t.Fatal("expected Hide LiveBar item in EN More menu")
+	}
+	if err := tester.Click("More"); err != nil {
+		t.Fatalf("close More menu in EN: %v", err)
+	}
+	tester.Frame()
 
 	// Activate listening again, then click Stop -> MUST invoke OnAbortPTT + OnStop
 	// and MUST NOT invoke OnTogglePTT(false) (which would commit a paid PTT turn!).

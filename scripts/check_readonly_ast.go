@@ -474,12 +474,15 @@ func inspectPureCoreFile(fset *token.FileSet, f *ast.File, consts map[string]str
 }
 
 // Gate 2d: Strict positive capability allowlist for internal/ui and internal/adapters/mygo (Pi P1-6).
+// plugins/glass is strictly a pure visual GPU shader material (Metal/HLSL/GLSL/CPU blur & refraction)
+// importing only fmt/math/time/mygo/style/mygo/ui with zero OS privilege or FFI surface.
 var allowedMyGoImports = map[string]struct{}{
 	"github.com/egoist/mygo":                        {},
 	"github.com/egoist/mygo/ui":                     {},
 	"github.com/egoist/mygo/style":                  {},
 	"github.com/egoist/mygo/audio":                  {},
 	"github.com/egoist/mygo/plugins/audiocapture":   {},
+	"github.com/egoist/mygo/plugins/glass":          {},
 	"github.com/egoist/mygo/plugins/permissionflow": {},
 }
 

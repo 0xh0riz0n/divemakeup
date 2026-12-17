@@ -121,9 +121,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_gates.sh
 
 # Build reproducible installers locally
-VERSION=0.2.2 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.2.2 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.2.2 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.2.4 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.2.4 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.2.4 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>
@@ -183,6 +183,8 @@ For real-OS desktop verification (`pywinauto` UIA + click-through + broker force
 
 Dive Makeup is a **100% Clean-Room** Apache-2.0 implementation with zero AGPL, GPL, unlicensed, or proprietary code or assets.
 
+- [Glacier Ceramic & Liquid Glass Design Specification](docs/DESIGN.md)
+- [Product Roadmap (`v0.2.5` – `v0.4.0`)](docs/ROADMAP.md)
 - [ADR-0001: Architecture Baseline](docs/adr/0001-architecture-baseline.md)
 - [ADR-0002: M1 Read-Only Boundaries](docs/adr/0002-m1-readonly-boundaries.md)
 - [ADR-0003: M1.5 Controlled Execution & SafetyBroker](docs/adr/0003-m15-controlled-execution.md)

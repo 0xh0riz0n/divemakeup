@@ -11,18 +11,22 @@ import (
 )
 
 const (
-	liveBarWindowWidth  = 740
-	liveBarCompactH     = 92 // Primary 46 + gap 4 + Secondary 38 + 4px bottom breathing room (zero invisible click-trap!)
-	liveBarBannerExtraH = 74
-	liveBarTranscriptH  = 58
+	liveBarWindowWidth  = 520
+	liveBarCompactH     = 66 // 6px soft shadow breathing + 54px crisp single-row Liquid Glass capsule + 6px
+	liveBarBannerExtraH = 78
+	liveBarConsentH     = 160 // Fits Consent title + 2-line warning + 2 action buttons + card padding & shadow
+	liveBarTranscriptH  = 54
 )
 
-// LiveBarState holds reactive Signals for the permanently non-focus-stealing LiveBar capsule.
+// LiveBarState holds reactive Signals for Dive Makeup's single-row Liquid Glass floating capsule.
 // All Signal mutations MUST occur on the LiveBar UI thread (marshal background events via UIDispatcher).
 type LiveBarState struct {
 	Lang                *ui.Signal[Language]
+	Theme               *ui.Signal[ThemeMode]
+	ReduceMotion        *ui.Signal[bool]
 	Listening           *ui.Signal[bool]
 	SingleWin           *ui.Signal[bool]
+	MenuOpen            *ui.Signal[bool]
 	StatusText          *ui.Signal[string]
 	Phase               *ui.Signal[control.SessionPhase]
 	Epoch               *ui.Signal[uint64]
@@ -34,19 +38,21 @@ type LiveBarState struct {
 	ExecStatusHint      *ui.Signal[string]
 	TranscriptText      *ui.Signal[string]
 	OnTogglePTT         func(listening bool)
-	OnAbortPTT          func() // Invoked when LiveBar Hold-to-Talk is aborted (Stop/blur/epoch revoke) so PTT never commits.
+	OnAbortPTT          func()
 	OnOpenInput         func()
-	OnStartLive         func() // Explicitly starts a real desktop Tutor session using configured BYOK/displays (Pi P1-3).
+	OnStartLive         func()
 	OnOpenSetting       func()
+	OnOpenPermissions   func()
 	OnOpenGuide         func()
 	OnOpenReplay        func()
 	OnHide              func()
+	OnQuit              func()
 	OnDesiredHeight     func(height int)
-	OnConfirmEnableExec func() // Invoked ONLY after explicit two-step in-UI consent banner confirmation (ADR-0004).
+	OnConfirmEnableExec func()
 	OnDisableExec       func()
 	OnLangChange        func(lang Language)
-	OnInterrupt         func() // Pauses/interrupts current reply while keeping session alive.
-	OnStop              func() // Authoritative EndSession stop.
+	OnInterrupt         func()
+	OnStop              func()
 	OnIssueAction       func(action control.IssueActionKind)
 	OnContext           func(ctx *ui.Context)
 }
@@ -56,8 +62,7 @@ func NewLiveBarState(lang Language, initialEpoch uint64) *LiveBarState {
 	return NewLiveBarStateWithLang(ui.NewSignal(lang), initialEpoch)
 }
 
-// NewLiveBarStateWithLang creates a LiveBarState sharing an externally owned language Signal
-// so LiveBar, QuickInput, Settings, and Onboarding remain localized in lockstep.
+// NewLiveBarStateWithLang creates a LiveBarState sharing an externally owned language Signal.
 func NewLiveBarStateWithLang(langSig *ui.Signal[Language], initialEpoch uint64) *LiveBarState {
 	if langSig == nil {
 		langSig = ui.NewSignal(LangZH)
@@ -65,8 +70,11 @@ func NewLiveBarStateWithLang(langSig *ui.Signal[Language], initialEpoch uint64) 
 	c := copyFor(langSig.Get())
 	return &LiveBarState{
 		Lang:              langSig,
+		Theme:             ui.NewSignal(ThemeLight),
+		ReduceMotion:      ui.NewSignal(false),
 		Listening:         ui.NewSignal(false),
 		SingleWin:         ui.NewSignal(false),
+		MenuOpen:          ui.NewSignal(false),
 		StatusText:        ui.NewSignal(c.ModeTutor),
 		Phase:             ui.NewSignal(control.SessionPhaseActive),
 		Epoch:             ui.NewSignal(initialEpoch),
@@ -80,8 +88,7 @@ func NewLiveBarStateWithLang(langSig *ui.Signal[Language], initialEpoch uint64) 
 	}
 }
 
-// PhaseStatusText computes the localized LiveBar status text for phase so language switches
-// NEVER overwrite SafetyPaused/Stopped status back to ModeTutor (Pi P2-9).
+// PhaseStatusText computes the concise localized LiveBar status text for phase.
 func PhaseStatusText(lang Language, phase control.SessionPhase) string {
 	c := copyFor(lang)
 	switch phase {
@@ -109,6 +116,27 @@ func (st *LiveBarState) effectiveStatusText(lang Language, phase control.Session
 	return PhaseStatusText(lang, phase)
 }
 
+func (st *LiveBarState) currentOrbState() OrbState {
+	if st.Listening != nil && st.Listening.Get() {
+		return OrbListening
+	}
+	if iss := st.ActiveIssue.Get(); iss != nil && iss.Severity == control.IssueSeverityCritical {
+		return OrbSafetyStop
+	}
+	switch st.Phase.Get() {
+	case control.SessionPhaseStoppedForSafety:
+		return OrbSafetyStop
+	case control.SessionPhaseStopped:
+		return OrbStopped
+	case control.SessionPhasePaused:
+		return OrbPaused
+	}
+	if st.ExecMode != nil && st.ExecMode.Get() {
+		return OrbExec
+	}
+	return OrbIdle
+}
+
 // SetExecMode updates ExecMode and refreshes StatusText cleanly on the UI thread.
 func (st *LiveBarState) SetExecMode(enabled bool, hint string) {
 	st.ExecMode.Set(enabled)
@@ -120,56 +148,125 @@ func (st *LiveBarState) SetExecMode(enabled bool, hint string) {
 	st.StatusText.Set(st.effectiveStatusText(st.Lang.Get(), st.Phase.Get()))
 }
 
-// SetTranscript updates the live AI reply subtitle shown below LiveBar (bounded for readability).
+// SetTranscript updates the live AI reply subtitle shown below the capsule.
 func (st *LiveBarState) SetTranscript(text string) {
 	if st.TranscriptText == nil {
 		return
 	}
 	clean := strings.TrimSpace(strings.ReplaceAll(text, "\n", " "))
 	runes := []rune(clean)
-	if len(runes) > 160 {
-		clean = string(runes[:157]) + "…"
+	if len(runes) > 140 {
+		clean = string(runes[:137]) + "…"
 	}
 	st.TranscriptText.Set(clean)
 }
 
-// DesiredHeight computes the exact tight window height for the currently visible LiveBar rows
-// so idle transparent pixels below the capsule NEVER create an invisible click-intercepting hole (Audit P0-10).
+// DesiredHeight computes the exact tight window height for visible LiveBar layers so transparent
+// areas below the capsule NEVER create an invisible click-intercepting hole (Audit P0-10).
 func (st *LiveBarState) DesiredHeight() int {
 	h := liveBarCompactH
 	if st.TranscriptText != nil && strings.TrimSpace(st.TranscriptText.Get()) != "" {
 		h += liveBarTranscriptH
 	}
 	if st.ConsentPending.Get() && !st.ExecMode.Get() {
-		h += liveBarBannerExtraH
+		h += liveBarConsentH
 	} else if strings.TrimSpace(st.ExecStatusHint.Get()) != "" {
 		h += liveBarBannerExtraH
 	}
-	if st.ActiveIssue.Get() != nil {
-		h += liveBarBannerExtraH + 14
+	if iss := st.ActiveIssue.Get(); iss != nil {
+		h += issueCardDesiredHeight(iss, st.Lang.Get())
+	}
+	if st.MenuOpen != nil && st.MenuOpen.Get() {
+		// Dynamically size the popover from its exact visible row + divider count so lower items
+		// never clip when Active Interrupt and LauncherControlled Exec entries are present (Codex P2-1).
+		rows := 6
+		dividers := 1
+		if st.Phase.Get() == control.SessionPhaseActive {
+			rows++
+		}
+		if st.LauncherConnected != nil && st.LauncherConnected.Get() {
+			rows++
+			dividers++
+		}
+		if st.OnQuit != nil {
+			rows++
+		}
+		h += rows*36 + dividers*7 + 32
 	}
 	return h
 }
 
-// SetListening updates the PTT listening state on normal user press/release on the UI thread
-// and notifies OnTogglePTT (false on normal release commits a PTT turn).
+// issueCardDesiredHeight estimates the tight non-clipping height of a floating Issue Card
+// (title + optional wrapped summary + wrapping primary/secondary action pills + shadow breathing)
+// so action buttons NEVER clip at the bottom of the LiveBar window on macOS or Windows DPI.
+func issueCardDesiredHeight(iss *control.Issue, lang Language) int {
+	if iss == nil {
+		return 0
+	}
+	langStr := string(lang)
+	// Base: outer gap (8) + card vertical padding (24) + title row (22) + inner gaps (16) + shadow breathing (16).
+	h := 86
+	if summary := strings.TrimSpace(iss.Summary(langStr)); summary != "" {
+		// Summary uses s.MaxLines(2) at 12px font; reserve 42px for 2 crisp lines.
+		h += 42
+	}
+	const maxRowW = 472 // 520 window - 16 outer pad - 32 card pad
+	visActions := 0
+	rowW := 0
+	rows := 0
+	for i, act := range iss.Actions {
+		if i >= 3 {
+			break
+		}
+		if act.Kind == control.ActionDismiss && !act.Primary {
+			continue
+		}
+		lbl := act.Label(langStr)
+		// Estimate pill width conservatively (CJK ~13px/rune, ASCII ~8px/rune + 34px horizontal padding).
+		pillW := 34
+		for _, r := range lbl {
+			if r > 0x7F {
+				pillW += 13
+			} else {
+				pillW += 8
+			}
+		}
+		if rows == 0 {
+			rows = 1
+			rowW = pillW
+		} else if rowW+8+pillW > maxRowW {
+			rows++
+			rowW = pillW
+		} else {
+			rowW += 8 + pillW
+		}
+		visActions++
+	}
+	if visActions > 0 {
+		h += rows*40 + (rows-1)*8
+	}
+	return h
+}
+
+// SetListening updates PTT listening state on normal press/release and notifies OnTogglePTT.
 func (st *LiveBarState) SetListening(listening bool) {
 	if st.Listening.Get() == listening {
 		return
 	}
 	st.Listening.Set(listening)
+	st.StatusText.Set(st.effectiveStatusText(st.Lang.Get(), st.Phase.Get()))
 	if st.OnTogglePTT != nil {
 		st.OnTogglePTT(listening)
 	}
 }
 
-// AbortListening cancels active PTT capture without triggering OnTogglePTT(false) turn commit,
-// invoking OnAbortPTT so Stop/blur/epoch revocation can never submit a paid model request.
+// AbortListening cancels active PTT capture without triggering OnTogglePTT(false) turn commit.
 func (st *LiveBarState) AbortListening() {
 	if !st.Listening.Get() {
 		return
 	}
 	st.Listening.Set(false)
+	st.StatusText.Set(st.effectiveStatusText(st.Lang.Get(), st.Phase.Get()))
 	if st.OnAbortPTT != nil {
 		st.OnAbortPTT()
 	}
@@ -185,8 +282,8 @@ func (st *LiveBarState) SetIssue(iss *control.Issue) {
 	st.ActiveIssue.Set(&cp)
 }
 
-// LiveBarWindowOptions returns upstream MyGo v1.0.0-beta.13 options for a permanently
-// non-focusing floating panel capsule sized tightly to its active content (zero idle click-hole).
+// LiveBarWindowOptions returns upstream MyGo v1.0.0-beta.13 options for the single-row floating
+// Liquid Glass capsule sized tightly to its active content.
 func LiveBarWindowOptions(state *LiveBarState) mygo.WindowOptions {
 	initH := liveBarCompactH
 	if state != nil {
@@ -213,258 +310,254 @@ var (
 	liveBarContainer = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Gap(4),
+		s.Padding(s.Pad(6, 8)),
+		s.Gap(8),
 		s.Background(s.Transparent),
 	)
-	liveBarShell = s.Of(
+	liveBarPillShell = s.Of(
 		s.Width(s.Fill),
-		s.Height(46),
-		s.Padding(s.Pad(6, 12)),
-		s.Gap(6),
+		s.Height(54),
+		s.Padding(s.Pad(0, 12)),
+		s.Gap(10),
 		s.Align(s.Center),
-		s.Background(s.RGBA(18, 22, 32, 0.94)),
-		s.Radius(23),
+		s.Radius(999),
+		s.Background(tokGlassSurface),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(255, 255, 255, 0.16)),
+		s.BorderColor(tokGlassOuterRim),
+		s.Shadow(shadowFloating, shadowGlassRim),
 	)
-	liveBarSecondaryRow = s.Of(
+	liveBarStatusLabel = s.Of(
+		s.FontSize(14),
+		s.FontWeight(s.Semibold),
+		s.TextColor(tokInkPrimary),
+		s.NoWrap(true),
+	)
+	liveBarSubtitlePill = s.Of(
 		s.Width(s.Fill),
-		s.Height(38),
-		s.Padding(s.Pad(4, 12)),
-		s.Gap(6),
+		s.Padding(s.Pad(10, 14)),
+		s.Gap(10),
 		s.Align(s.Center),
-		s.Background(s.RGBA(18, 22, 32, 0.86)),
-		s.Radius(14),
+		s.Radius(16),
+		s.Background(tokGlassSurface),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(255, 255, 255, 0.10)),
+		s.BorderColor(tokBorder),
+		s.Shadow(shadowCard, shadowGlassRim),
 	)
-	orbBase = s.Of(
-		s.Width(14),
-		s.Height(14),
-		s.Radius(7),
-	)
-	liveBarStatus = s.Of(
-		s.FontSize(13),
-		s.TextColor(s.Hex("#F3F4F6")),
-	)
-	transcriptBannerBox = s.Of(
+	liveBarFloatingCard = s.Of(
 		s.Width(s.Fill),
-		s.Padding(s.Pad(8, 12)),
+		s.Padding(s.Pad(12, 16)),
 		s.Gap(8),
-		s.Align(s.Center),
-		s.Background(s.RGBA(15, 23, 42, 0.94)),
-		s.Radius(14),
+		s.Radius(16),
+		s.Background(tokGlassSurface),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(56, 189, 248, 0.55)),
+		s.BorderColor(tokBorder),
+		s.Shadow(shadowFloating, shadowGlassRim),
 	)
-	transcriptTextStyle = s.Of(
-		s.FontSize(12),
-		s.TextColor(s.Hex("#E0F2FE")),
+	liveBarMenuCard = s.Of(
+		s.Width(216),
+		s.Padding(6),
+		s.Gap(2),
+		s.Radius(14),
+		s.Background(tokGlassSurface),
+		s.BorderWidth(1),
+		s.BorderColor(tokBorder),
+		s.Shadow(shadowFloating, shadowGlassRim),
 	)
-	issueBannerBox = s.Of(
+	liveBarMenuRow = s.Of(
 		s.Width(s.Fill),
-		s.Padding(s.Pad(8, 12)),
-		s.Gap(6),
-		s.Background(s.RGBA(30, 41, 59, 0.96)),
-		s.Radius(14),
-		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(245, 158, 11, 0.65)),
-	)
-	issueTitleStyle = s.Of(
-		s.FontSize(12),
-		s.TextColor(s.Hex("#FEF3C7")),
-	)
-	issueSummaryStyle = s.Of(
-		s.FontSize(11),
-		s.TextColor(s.Hex("#CBD5E1")),
+		s.Padding(s.Pad(8, 10)),
+		s.Gap(10),
+		s.Align(s.Center),
+		s.Radius(9),
+		s.Background(s.Transparent),
+		s.TextColor(tokInkPrimary),
+		s.FontSize(13),
+		s.FontWeight(s.Medium),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(tokSurfaceHover)),
 	)
 )
 
-// RenderLiveBar builds the fine-grained Signals-driven native GPU capsule UI with draggable header,
-// hide control, live AI transcript bubble, split Interrupt/Stop, and non-overflowing Issue banners.
+// RenderLiveBar paints Dive Makeup's single-row Liquid Glass dynamic capsule with living Glacier Orb,
+// single primary CTA, icon quick-ask, crisp Stop button, expandable AI subtitle pill, and ••• menu.
 func RenderLiveBar(state *LiveBarState) {
 	ctx := ui.Current()
-	applyTransparentRoot(ctx, true)
+	mode := ThemeLight
+	if state.Theme != nil {
+		mode = state.Theme.Peek()
+	}
+	applyGlacierTheme(ctx, mode, true)
+	if state.Theme != nil {
+		ui.Watch(func() ThemeMode { return state.Theme.Get() }, func(next, _ ThemeMode) {
+			applyGlacierTheme(ctx, next, true)
+		})
+	}
 	if state.OnContext != nil {
 		state.OnContext(ctx)
 	}
 
-	// Keep the frameless window tightly sized to visible rows so invisible transparent areas
-	// never block mouse clicks on windows underneath (Audit P0-10).
 	ui.Watch(state.DesiredHeight, func(nextH, _ int) {
 		if state.OnDesiredHeight != nil {
 			state.OnDesiredHeight(nextH)
 		}
 	})
 
+	reduceFn := func() bool {
+		return state.ReduceMotion != nil && state.ReduceMotion.Get()
+	}
+
 	ui.Column().Style(liveBarContainer).Children(func() {
-		ui.Row().Style(liveBarShell).Children(func() {
-			// Draggable handle area: orb + status + spacer allow dragging LiveBar anywhere on screen.
-			ui.Row().DragWindow().Style(s.Of(s.Grow(1), s.Gap(8), s.Align(s.Center))).Children(func() {
-				ui.Box().Style(orbBase, s.Background(func() s.Color {
-					if state.Listening.Get() {
-						return s.Hex("#10B981")
-					}
-					if iss := state.ActiveIssue.Get(); iss != nil && iss.Severity == control.IssueSeverityCritical {
-						return s.Hex("#EF4444")
-					}
-					if state.ExecMode.Get() {
-						return s.Hex("#F59E0B")
-					}
-					return s.Hex("#38BDF8")
-				}))
-				ui.Text(state.StatusText).Style(liveBarStatus)
+		// 1. Primary Single-Row Liquid Glass Capsule (54px tall, full pill).
+		ui.Row().Style(liveBarPillShell).Material(glacierGlassMaterial(true)).Children(func() {
+			// Draggable brand handle: Living Glacier Orb + optional voice wave + concise status.
+			ui.Row().DragWindow().Style(s.Of(s.Grow(1), s.Gap(10), s.Align(s.Center))).Children(func() {
+				RenderGlacierOrb(30, state.currentOrbState, reduceFn)
+				ui.Show(state.Listening, func() {
+					RenderVoiceWave(func() bool { return state.Listening.Get() }, reduceFn)
+				})
+				ui.Text(state.StatusText).Style(liveBarStatusLabel)
 				ui.Spacer()
 			})
 
-			// Hold-to-Talk using OnPointer: PointerCancel aborts cleanly; dragging pointer far outside
-			// before release cancels instead of committing a paid model turn (Audit P1-3).
-			var pttBtn ui.Element
-			pttBtn = ui.PrimaryButton(func() string {
-				c := copyFor(state.Lang.Get())
-				if state.Listening.Get() {
-					return c.PTTListening
-				}
-				return c.PTTIdle
-			}).OnPointer(func(ev ui.PointerEvent) {
-				switch ev.Kind {
-				case ui.PointerPress:
-					if ev.Button == 0 {
-						if state.Listening.Get() {
-							// If Global Toggle started listening, clicking the button cleanly stops & commits it.
-							state.SetListening(false)
-						} else {
-							state.SetListening(true)
+			// Primary CTA: Start Live when stopped; persistent Hold-to-Talk cobalt pill when active/paused
+			// (NEVER tear down pttEl when Listening changes so hold-to-talk pointer capture stays intact!).
+			ui.Dynamic(func() {
+				phase := state.Phase.Get()
+				isStopped := phase == control.SessionPhaseStopped || phase == control.SessionPhaseStoppedForSafety
+				if isStopped {
+					ui.Row().Style(stylePrimaryPillBtn).Label(func() string {
+						return copyFor(state.Lang.Get()).StartLive
+					}).OnClick(func() {
+						if state.MenuOpen != nil {
+							state.MenuOpen.Set(false)
 						}
-					}
-				case ui.PointerRelease:
-					if ev.Button == 0 && state.Listening.Get() {
-						b := pttBtn.Bounds()
-						if b.W > 0 && b.H > 0 && (ev.X < -8 || ev.Y < -8 || ev.X > b.W+8 || ev.Y > b.H+8) {
-							state.AbortListening()
-						} else {
-							state.SetListening(false)
+						if state.OnStartLive != nil {
+							state.OnStartLive()
 						}
-					}
-				case ui.PointerCancel:
-					state.AbortListening()
+					}).Children(func() {
+						ui.Icon(iconPlay).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#FFFFFF")))
+						ui.Text(func() string { return copyFor(state.Lang.Get()).StartLive }).Style(
+							s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true),
+						)
+					})
+					return
 				}
+
+				pttLabelFn := func() string {
+					c := copyFor(state.Lang.Get())
+					if state.Listening.Get() {
+						return c.PTTListening
+					}
+					return c.PTTIdle
+				}
+				pttFgFn := func() s.Color {
+					if state.Listening.Get() {
+						return tokStatusOKFg
+					}
+					return s.Hex("#FFFFFF")
+				}
+				var pttEl ui.Element
+				pttEl = ui.Row().Style(
+					s.Padding(s.Pad(8, 16)),
+					s.Gap(6),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Radius(999),
+					s.NoShrink(true),
+					s.Shadow(shadowPrimaryBtn),
+					s.Cursor(s.CursorPointer),
+					s.Pressed(s.Scale(0.97)),
+				).Draw(func(p *ui.Painter, r ui.Rect) {
+					if p == nil || r.Empty() {
+						return
+					}
+					rad := r.H * 0.5
+					if state.Listening.Get() {
+						p.Fill(r, s.Hex("#ECFDF5"), rad)
+						p.Border(r, s.Hex("#10B981"), 1.25, rad)
+						return
+					}
+					p.FillGradient(r, *gradPrimaryPill, rad)
+					p.Border(r, s.RGBA(255, 255, 255, 0.25), 1, rad)
+				}).Label(pttLabelFn).OnPointer(func(ev ui.PointerEvent) {
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Button == 0 {
+							if state.Listening.Get() {
+								state.SetListening(false)
+							} else {
+								state.SetListening(true)
+							}
+						}
+					case ui.PointerRelease:
+						if ev.Button == 0 && state.Listening.Get() {
+							b := pttEl.Bounds()
+							if b.W > 0 && b.H > 0 && (ev.X < -8 || ev.Y < -8 || ev.X > b.W+8 || ev.Y > b.H+8) {
+								state.AbortListening()
+							} else {
+								state.SetListening(false)
+							}
+						}
+					case ui.PointerCancel:
+						state.AbortListening()
+					}
+				}).Children(func() {
+					ui.Icon(iconMic).Style(s.Width(14), s.Height(14), s.TextColor(pttFgFn))
+					ui.Text(pttLabelFn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(pttFgFn), s.NoWrap(true))
+				})
+				ui.Watch(state.Listening.Get, func(_, _ bool) {
+					pttEl.Repaint()
+				})
 			})
 
-			ui.Button(func() string {
+			// Direct 1-click Stop button (always accessible while active/listening — shortest safety stop path).
+			ui.Dynamic(func() {
+				phase := state.Phase.Get()
+				if phase == control.SessionPhaseStopped && !state.Listening.Get() {
+					return
+				}
+				c := copyFor(state.Lang.Get())
+				ui.Row().Style(styleDangerPillBtn).Label(c.Stop).OnClick(func() {
+					if state.MenuOpen != nil {
+						state.MenuOpen.Set(false)
+					}
+					state.AbortListening()
+					if state.OnStop != nil {
+						state.OnStop()
+					}
+				}).Children(func() {
+					ui.Icon(iconStop).Style(s.Width(11), s.Height(11), s.TextColor(tokStatusDangerFg))
+					ui.Text(c.Stop).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tokStatusDangerFg), s.NoWrap(true))
+				})
+			})
+
+			// Circular Quick Ask icon button.
+			ui.Box().Style(styleIconCircleBtn).Label(func() string {
 				return copyFor(state.Lang.Get()).OpenInput
 			}).OnClick(func() {
+				if state.MenuOpen != nil {
+					state.MenuOpen.Set(false)
+				}
 				if state.OnOpenInput != nil {
 					state.OnOpenInput()
 				}
+			}).Children(func() {
+				ui.Icon(iconMessage).Style(s.Width(16), s.Height(16), s.TextColor(tokInkSecondary))
 			})
 
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).SwitchLang
+			// Circular ••• More menu toggle button.
+			ui.Box().Style(styleIconCircleBtn).Label(func() string {
+				return copyFor(state.Lang.Get()).MoreMenu
 			}).OnClick(func() {
-				var next Language
-				if state.Lang.Get() == LangZH {
-					next = LangEN
-				} else {
-					next = LangZH
+				if state.MenuOpen != nil {
+					state.MenuOpen.Set(!state.MenuOpen.Get())
 				}
-				state.Lang.Set(next)
-				state.StatusText.Set(state.effectiveStatusText(next, state.Phase.Get()))
-				if state.OnLangChange != nil {
-					state.OnLangChange(next)
-				}
-			})
-
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).HideLiveBar
-			}).OnClick(func() {
-				if state.OnHide != nil {
-					state.OnHide()
-				}
-			})
-
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).Stop
-			}).OnClick(func() {
-				state.AbortListening()
-				if state.OnStop != nil {
-					state.OnStop()
-				}
+			}).Children(func() {
+				ui.Icon(iconMore).Style(s.Width(16), s.Height(16), s.TextColor(tokInkSecondary))
 			})
 		})
 
-		ui.Row().Style(liveBarSecondaryRow).Children(func() {
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).StartLive
-			}).OnClick(func() {
-				if state.OnStartLive != nil {
-					state.OnStartLive()
-				}
-			})
-
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).Interrupt
-			}).OnClick(func() {
-				state.AbortListening()
-				if state.OnInterrupt != nil {
-					state.OnInterrupt()
-				}
-			})
-
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).OpenSettings
-			}).OnClick(func() {
-				if state.OnOpenSetting != nil {
-					state.OnOpenSetting()
-				}
-			})
-
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).OpenOnboarding
-			}).OnClick(func() {
-				if state.OnOpenGuide != nil {
-					state.OnOpenGuide()
-				}
-			})
-
-			ui.Button(func() string {
-				return copyFor(state.Lang.Get()).OpenReplay
-			}).OnClick(func() {
-				if state.OnOpenReplay != nil {
-					state.OnOpenReplay()
-				}
-			})
-
-			ui.Show(func() bool { return state.LauncherConnected.Get() }, func() {
-				ui.Button(func() string {
-					c := copyFor(state.Lang.Get())
-					if state.ExecStarting != nil && state.ExecStarting.Get() {
-						return c.ExecStarting
-					}
-					if state.ExecMode.Get() {
-						return c.SwitchToTutor
-					}
-					return c.SwitchToExec
-				}).Disabled(func() bool {
-					return state.ExecStarting != nil && state.ExecStarting.Get()
-				}).OnClick(func() {
-					if state.ExecStarting != nil && state.ExecStarting.Get() {
-						return
-					}
-					if state.ExecMode.Get() {
-						state.ConsentPending.Set(false)
-						if state.OnDisableExec != nil {
-							state.OnDisableExec()
-						}
-						return
-					}
-					state.ConsentPending.Set(true)
-				})
-			})
-			ui.Spacer()
-		})
-
-		// Live AI reply transcript bubble so muted/text-only users always see model responses (Audit P0-7).
+		// 2. Frosted AI Live Subtitle Pill (appears cleanly only while AI is speaking/replying).
 		ui.Dynamic(func() {
 			if state.TranscriptText == nil {
 				return
@@ -474,81 +567,183 @@ func RenderLiveBar(state *LiveBarState) {
 				return
 			}
 			c := copyFor(state.Lang.Get())
-			ui.Row().Style(transcriptBannerBox).Children(func() {
-				ui.Text(c.TranscriptPrefix+": "+txt).Style(transcriptTextStyle, s.Grow(1))
-				ui.Button(c.Cancel).OnClick(func() {
-					state.TranscriptText.Set("")
+			ui.Row().Style(liveBarSubtitlePill).Material(glacierGlassMaterial(false)).Children(func() {
+				ui.Box().Style(
+					s.Padding(s.Pad(2, 7)),
+					s.Radius(6),
+					s.Background(tokAccentSoft),
+				).Children(func() {
+					ui.Text(c.TranscriptPrefix).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tokAccentInk))
+				})
+				ui.Text(txt).Style(s.FontSize(13), s.TextColor(tokInkPrimary), s.Grow(1), s.MaxLines(2))
+				ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tokSurfaceHover))).Label(c.Cancel).OnClick(func() {
+					state.SetTranscript("")
+				}).Children(func() {
+					ui.Icon(iconX).Style(s.Width(12), s.Height(12), s.TextColor(tokInkMuted))
 				})
 			})
 		})
 
+		// 3. Two-Step Controlled Execution Consent / Status Hint Card.
 		ui.Dynamic(func() {
-			if !state.ConsentPending.Get() || state.ExecMode.Get() {
-				return
-			}
 			c := copyFor(state.Lang.Get())
-			ui.Column().Style(issueBannerBox).Children(func() {
-				ui.Text(c.ExecConsentPrompt).Style(issueTitleStyle)
-				ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-					ui.Spacer()
-					ui.Button(c.ExecConsentCancel).OnClick(func() {
-						state.ConsentPending.Set(false)
-					})
-					ui.PrimaryButton(c.ExecConsentConfirm).OnClick(func() {
-						state.ConsentPending.Set(false)
-						if state.ExecStarting != nil {
-							state.ExecStarting.Set(true)
-						}
-						if state.OnConfirmEnableExec != nil {
-							state.OnConfirmEnableExec()
+			if state.ConsentPending.Get() && !state.ExecMode.Get() {
+				ui.Column().Style(liveBarFloatingCard).Material(glacierGlassMaterial(false)).Children(func() {
+					ui.Text(c.ExecConsentPrompt).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Spacer()
+						ui.Row().Style(styleGhostPillBtn).Label(c.ExecConsentCancel).OnClick(func() {
+							state.ConsentPending.Set(false)
+						}).Children(func() {
+							ui.Text(c.ExecConsentCancel).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary))
+						})
+						if state.ExecStarting == nil || !state.ExecStarting.Get() {
+							ui.Row().Style(stylePrimaryPillBtn).Label(c.ExecConsentConfirm).OnClick(func() {
+								state.ConsentPending.Set(false)
+								if state.ExecStarting != nil {
+									state.ExecStarting.Set(true)
+								}
+								if state.OnConfirmEnableExec != nil {
+									state.OnConfirmEnableExec()
+								}
+							}).Children(func() {
+								ui.Text(c.ExecConsentConfirm).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")))
+							})
 						}
 					})
 				})
-			})
-		})
-
-		ui.Dynamic(func() {
-			hint := state.ExecStatusHint.Get()
-			if hint == "" || state.ConsentPending.Get() {
 				return
 			}
-			ui.Row().Style(issueBannerBox, s.Align(s.Center)).Children(func() {
-				ui.Text(hint).Style(issueTitleStyle, s.Grow(1))
-				ui.Button(copyFor(state.Lang.Get()).Cancel).OnClick(func() {
-					state.ExecStatusHint.Set("")
+			if hint := strings.TrimSpace(state.ExecStatusHint.Get()); hint != "" {
+				ui.Row().Style(liveBarSubtitlePill).Material(glacierGlassMaterial(false)).Children(func() {
+					ui.Text(hint).Style(s.FontSize(12), s.TextColor(tokStatusWarnFg), s.Grow(1), s.MaxLines(2))
+					ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(c.Cancel).OnClick(func() {
+						state.ExecStatusHint.Set("")
+					}).Children(func() {
+						ui.Icon(iconX).Style(s.Width(12), s.Height(12), s.TextColor(tokInkMuted))
+					})
 				})
-			})
+			}
 		})
 
+		// 4. Clean Actionable Issue Card.
 		ui.Dynamic(func() {
 			iss := state.ActiveIssue.Get()
 			if iss == nil {
 				return
 			}
 			langStr := string(state.Lang.Get())
-			// Two-row vertical banner guarantees zero horizontal button clipping in EN/ZH and surfaces Issue.Summary (Audit P1-6).
-			ui.Column().Style(issueBannerBox).Children(func() {
-				ui.Text(iss.Title(langStr)).Style(issueTitleStyle)
+			accentFg := tokStatusWarnFg
+			if iss.Severity == control.IssueSeverityCritical {
+				accentFg = tokStatusDangerFg
+			}
+			ui.Column().Style(liveBarFloatingCard).Material(glacierGlassMaterial(false)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Text(iss.Title(langStr)).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(accentFg), s.Grow(1))
+					ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(copyFor(state.Lang.Get()).Cancel).OnClick(func() {
+						state.SetIssue(nil)
+					}).Children(func() {
+						ui.Icon(iconX).Style(s.Width(12), s.Height(12), s.TextColor(tokInkMuted))
+					})
+				})
 				if summary := strings.TrimSpace(iss.Summary(langStr)); summary != "" {
-					ui.Text(summary).Style(issueSummaryStyle)
+					ui.Text(summary).Style(s.FontSize(12), s.TextColor(tokInkSecondary), s.MaxLines(2))
 				}
-				ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
-					ui.Spacer()
-					for _, act := range iss.Actions {
-						action := act
-						if action.Primary {
-							ui.PrimaryButton(action.Label(langStr)).OnClick(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					for i, act := range iss.Actions {
+						if i >= 3 {
+							break
+						}
+						a := act
+						if a.Kind == control.ActionDismiss && !a.Primary {
+							continue
+						}
+						lbl := a.Label(langStr)
+						if a.Primary {
+							ui.Row().Style(stylePrimaryPillBtn).Label(lbl).OnClick(func() {
 								if state.OnIssueAction != nil {
-									state.OnIssueAction(action.Kind)
+									state.OnIssueAction(a.Kind)
 								}
+							}).Children(func() {
+								ui.Text(lbl).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")))
 							})
 						} else {
-							ui.Button(action.Label(langStr)).OnClick(func() {
+							ui.Row().Style(styleGhostPillBtn).Label(lbl).OnClick(func() {
 								if state.OnIssueAction != nil {
-									state.OnIssueAction(action.Kind)
+									state.OnIssueAction(a.Kind)
 								}
+							}).Children(func() {
+								ui.Text(lbl).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary))
 							})
 						}
+					}
+				})
+			})
+		})
+
+		// 5. Sleek Right-Aligned ••• Liquid Glass Popover Menu (only rendered when MenuOpen==true).
+		ui.Dynamic(func() {
+			if state.MenuOpen == nil || !state.MenuOpen.Get() {
+				return
+			}
+			c := copyFor(state.Lang.Get())
+			closeMenu := func() { state.MenuOpen.Set(false) }
+
+			menuItem := func(svg *ui.SVG, label string, accent s.Color, fn func()) {
+				ui.Row().Style(liveBarMenuRow).Label(label).OnClick(func() {
+					closeMenu()
+					if fn != nil {
+						fn()
+					}
+				}).Children(func() {
+					ui.Icon(svg).Style(s.Width(15), s.Height(15), s.TextColor(accent))
+					ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary))
+				})
+			}
+
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				ui.Spacer()
+				ui.Column().Style(liveBarMenuCard).Material(glacierGlassMaterial(false)).Children(func() {
+					menuItem(iconSliders, c.MenuControlCenter, tokAccent, state.OnOpenSetting)
+					menuItem(iconShield, c.MenuPermissions, tokAccent, func() {
+						if state.OnOpenPermissions != nil {
+							state.OnOpenPermissions()
+						} else if state.OnOpenSetting != nil {
+							state.OnOpenSetting()
+						}
+					})
+					menuItem(iconLayers, c.MenuSandboxes, tokInkSecondary, state.OnOpenGuide)
+					menuItem(iconPlay, c.MenuReplay, tokInkSecondary, state.OnOpenReplay)
+					if state.Phase.Get() == control.SessionPhaseActive {
+						menuItem(iconPause, c.Interrupt, tokInkSecondary, state.OnInterrupt)
+					}
+					if state.LauncherConnected.Get() {
+						renderGlacierDivider()
+						if state.ExecMode.Get() {
+							menuItem(iconZap, c.SwitchToTutor, tokStatusWarnFg, state.OnDisableExec)
+						} else if state.ExecStarting != nil && state.ExecStarting.Get() {
+							menuItem(iconZap, c.ExecStarting, tokInkMuted, nil)
+						} else {
+							menuItem(iconZap, c.SwitchToExec, tokStatusWarnFg, func() {
+								state.ConsentPending.Set(true)
+							})
+						}
+					}
+					renderGlacierDivider()
+					menuItem(iconSparkles, c.MenuSwitchLang, tokInkSecondary, func() {
+						next := LangEN
+						if state.Lang.Get() == LangEN {
+							next = LangZH
+						}
+						state.Lang.Set(next)
+						state.StatusText.Set(state.effectiveStatusText(next, state.Phase.Get()))
+						if state.OnLangChange != nil {
+							state.OnLangChange(next)
+						}
+					})
+					menuItem(iconEyeOff, c.MenuHide, tokInkMuted, state.OnHide)
+					if state.OnQuit != nil {
+						menuItem(iconPower, c.TrayQuit, tokStatusDangerFg, state.OnQuit)
 					}
 				})
 			})

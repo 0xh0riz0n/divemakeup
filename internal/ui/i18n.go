@@ -18,9 +18,8 @@ func NormalizeLanguage(s string) Language {
 	return LangZH
 }
 
-// Copy holds localized strings for bilingual (ZH/EN) M0/M1 native surfaces.
-// Issue titles, summaries, and action labels live exclusively in internal/control/issues.go
-// as the single i18n source of truth (Pi P2-3).
+// Copy holds clean, concise, jargon-free localized strings for bilingual (ZH/EN) Glacier UI surfaces.
+// Issue titles, summaries, and action labels live exclusively in internal/control/issues.go.
 type Copy struct {
 	AppTitle           string
 	ModeTutor          string
@@ -36,6 +35,7 @@ type Copy struct {
 	StartLive          string
 	Interrupt          string
 	Stop               string
+	MoreMenu           string
 	OpenSettings       string
 	OpenOnboarding     string
 	OpenReplay         string
@@ -47,6 +47,12 @@ type Copy struct {
 	ExecConsentConfirm string
 	ExecConsentCancel  string
 	SwitchLang         string
+	MenuControlCenter  string
+	MenuPermissions    string
+	MenuSandboxes      string
+	MenuReplay         string
+	MenuHide           string
+	MenuSwitchLang     string
 	InputTitle         string
 	InputHint          string
 	Submit             string
@@ -56,6 +62,7 @@ type Copy struct {
 
 	// Localized permission statuses
 	PermGranted       string
+	PermNeedsRestart  string
 	PermDenied        string
 	PermNotDetermined string
 	PermNotRequired   string
@@ -74,44 +81,80 @@ type Copy struct {
 	ExecErrEmergencyStop   string
 	ExecErrGeneric         string
 
-	// Settings window
-	SettingsTitle         string
-	SettingsProviderSec   string
-	SettingsProvider      string
-	SettingsQwenRegion    string
-	SettingsWorkspaceID   string
-	SettingsAPIKey        string
-	SettingsKeySaved      string
-	SettingsKeyNotSet     string
-	SettingsKeyEmpty      string
-	SettingsSaveKey       string
-	SettingsClearKey      string
-	SettingsKeyNotice     string
-	SettingsDisplaysSec   string
-	SettingsNoDisplays    string
-	SettingsNoDisplayWarn string
-	SettingsAudioSec      string
-	SettingsMicEnable     string
-	SettingsHandsFree     string
-	SettingsOutputRoute   string
-	SettingsToggleMaxSec  string
-	SettingsPrivacySec    string
-	SettingsProtectTerm   string
-	SettingsHardFloor     string
-	SettingsBudgetSec     string
-	SettingsBudgetMin     string
-	SettingsBudgetSoft    string
-	SettingsBudgetHard    string
-	SettingsReduceMotion  string
-	SettingsSaveBtn       string
-	SettingsSavedOK       string
-	SettingsInvalidNum    string
-	SettingsCloseBtn      string
+	// Unified Control Center (Settings)
+	SettingsTitle             string
+	NavGeneral                string
+	NavModels                 string
+	NavScreenPerms            string
+	NavVoice                  string
+	NavPrivacyBudget          string
+	NavPracticeReplay         string
+	SettingsLangLabel         string
+	SettingsAppearanceLabel   string
+	ThemeLightLabel           string
+	ThemeDarkLabel            string
+	ThemeSystemLabel          string
+	SettingsShortcutsSec      string
+	ShortcutVoiceLabel        string
+	ShortcutStopLabel         string
+	ProviderQwenName          string
+	ProviderQwenTag           string
+	ProviderGeminiName        string
+	ProviderGeminiTag         string
+	ProviderMockName          string
+	ProviderMockTag           string
+	ProviderOfflineNote       string
+	RegionCNLabel             string
+	RegionIntlLabel           string
+	SettingsProviderSec       string
+	SettingsProvider          string
+	SettingsQwenRegion        string
+	SettingsWorkspaceID       string
+	SettingsWorkspaceOptional string
+	SettingsAPIKey            string
+	SettingsKeySaved          string
+	SettingsKeyNotSet         string
+	SettingsKeyEmpty          string
+	SettingsSaveKey           string
+	SettingsClearKey          string
+	SettingsKeyNotice         string
+	SettingsDisplaysSec       string
+	SettingsNoDisplays        string
+	SettingsNoDisplayWarn     string
+	SettingsSystemSettingsBtn string
+	DisplayPrimaryLabel       string
+	DisplayExternalLabel      string
+	SettingsAudioSec          string
+	SettingsMicEnable         string
+	SettingsHandsFree         string
+	SettingsHandsFreeBadge    string
+	SettingsOutputRoute       string
+	RouteAutoLabel            string
+	RouteHeadphonesLabel      string
+	RouteSpeakerLabel         string
+	SettingsToggleMaxSec      string
+	SettingsPrivacySec        string
+	SettingsProtectTerm       string
+	SettingsHardFloor         string
+	SettingsBudgetSec         string
+	SettingsBudgetMin         string
+	SettingsBudgetSoft        string
+	SettingsBudgetHard        string
+	SettingsReduceMotion      string
+	SettingsSaveBtn           string
+	SettingsSavedOK           string
+	SettingsInvalidNum        string
+	SettingsCloseBtn          string
+	SettingsReplayCardTitle   string
+	SettingsOpenReplayBtn     string
 
-	// Onboarding window
+	// Onboarding wizard
 	OnbTitle               string
 	OnbWelcomeHeading      string
 	OnbWelcomeBody         string
+	OnbValueReadOnly       string
+	OnbValueOffline        string
+	OnbValueInstantStop    string
 	OnbStartBtn            string
 	OnbBackBtn             string
 	OnbPermHeading         string
@@ -179,20 +222,21 @@ type Copy struct {
 func copyFor(lang Language) Copy {
 	if lang == LangEN {
 		return Copy{
-			AppTitle:           "Dive Makeup · Tutor",
-			ModeTutor:          "Tutor (Read-Only)",
+			AppTitle:           "Dive Makeup",
+			ModeTutor:          "Tutor",
 			ModeExec:           "Controlled Exec",
 			ModePaused:         "Paused",
 			ModeStopped:        "Stopped",
 			ModeSafetyStop:     "Safety Paused",
 			PTTIdle:            "Hold to Talk",
-			PTTListening:       "Listening…",
+			PTTListening:       "Listening",
 			ScopeActiveDisp:    "Pinned Display",
-			ScopeSingleWinSoon: "Window (Soon)",
-			OpenInput:          "Type",
+			ScopeSingleWinSoon: "Window",
+			OpenInput:          "Ask",
 			StartLive:          "Start Live",
-			Interrupt:          "Pause",
+			Interrupt:          "Pause Reply",
 			Stop:               "Stop",
+			MoreMenu:           "More",
 			OpenSettings:       "Settings",
 			OpenOnboarding:     "Guide",
 			OpenReplay:         "Replay",
@@ -200,278 +244,365 @@ func copyFor(lang Language) Copy {
 			SwitchToExec:       "Enable Exec…",
 			SwitchToTutor:      "Back to Tutor",
 			ExecStarting:       "Starting…",
-			ExecConsentPrompt:  "Start controlled execution (requires approval dialog & takeover guard)?",
+			ExecConsentPrompt:  "Enable controlled execution with approval dialogs?",
 			ExecConsentConfirm: "Confirm Exec",
 			ExecConsentCancel:  "Cancel",
 			SwitchLang:         "中文",
+			MenuControlCenter:  "Control Center",
+			MenuPermissions:    "Screen & Permissions",
+			MenuSandboxes:      "Practice Sandboxes",
+			MenuReplay:         "Task Replay",
+			MenuHide:           "Hide LiveBar",
+			MenuSwitchLang:     "切换为中文",
 			InputTitle:         "Ask Dive Makeup",
-			InputHint:          "Ask a question or request screen guidance… (Esc to close)",
+			InputHint:          "Ask what you want AI to guide on screen…",
 			Submit:             "Send",
 			Cancel:             "Close",
 			OverlayMarker:      "M0-SELF-POLLUTION-MARKER",
 			TranscriptPrefix:   "AI",
 
 			PermGranted:       "Granted",
+			PermNeedsRestart:  "Restart Needed",
 			PermDenied:        "Not Granted",
-			PermNotDetermined: "Not Requested Yet",
-			PermNotRequired:   "Not Required on OS",
+			PermNotDetermined: "Not Set",
+			PermNotRequired:   "Ready",
 			PermUnknown:       "Unknown",
 
-			ExecErrInputMonitoring: "Cannot enable Exec: grant macOS Input Monitoring in System Settings -> Privacy & Security, then retry.",
-			ExecErrAccessibility:   "Cannot enable Exec: grant macOS Accessibility in System Settings -> Privacy & Security, then retry.",
-			ExecErrOSPermissions:   "Cannot enable Exec: grant OS Input Monitoring & Accessibility permissions, then retry.",
-			ExecErrStoreLocked:     "Cannot enable Exec: another Dive Makeup instance holds the local task database lock.",
-			ExecErrUnsafeDBPath:    "Cannot enable Exec: state directory contains an unsafe symlink/reparse point.",
+			ExecErrInputMonitoring: "Grant macOS Input Monitoring in System Settings -> Privacy & Security, then retry.",
+			ExecErrAccessibility:   "Grant macOS Accessibility in System Settings -> Privacy & Security, then retry.",
+			ExecErrOSPermissions:   "Grant OS Input Monitoring & Accessibility permissions, then retry.",
+			ExecErrStoreLocked:     "Another Dive Makeup instance holds the database lock.",
+			ExecErrUnsafeDBPath:    "State directory contains an unsafe symlink and was rejected.",
 			ExecErrTicketMissing:   "Execution failed: broker read ticket missing.",
-			ExecErrAuth:            "Execution failed: broker mutual authentication error.",
-			ExecErrClosed:          "Broker connection closed — verify status.",
-			ExecErrCleanup:         "Stop/cleanup unconfirmed — check broker process.",
-			ExecErrEmergencyStop:   "Emergency stop unconfirmed — verify broker process stopped.",
-			ExecErrGeneric:         "Controlled execution unavailable — check OS permissions and logs.",
+			ExecErrAuth:            "Execution failed: broker authentication error.",
+			ExecErrClosed:          "Broker disconnected — switched back to Tutor mode.",
+			ExecErrCleanup:         "Cleanup unconfirmed — check broker process.",
+			ExecErrEmergencyStop:   "Emergency stop unconfirmed — verify broker stopped.",
+			ExecErrGeneric:         "Controlled execution unavailable — check permissions.",
 
-			SettingsTitle:         "Dive Makeup Settings",
-			SettingsProviderSec:   "Realtime Model Provider (BYOK)",
-			SettingsProvider:      "Active Provider",
-			SettingsQwenRegion:    "Qwen Region",
-			SettingsWorkspaceID:   "Qwen3.8 Workspace ID (optional DNS label)",
-			SettingsAPIKey:        "API Key (write-only -> OS Keychain)",
-			SettingsKeySaved:      "Saved in OS Credential Store",
-			SettingsKeyNotSet:     "Not configured",
-			SettingsKeyEmpty:      "Enter an API key (and choose Qwen or Gemini) before saving.",
-			SettingsSaveKey:       "Save Key",
-			SettingsClearKey:      "Clear Key",
-			SettingsKeyNotice:     "Keys are never stored in config.json. Input clears immediately on save.",
-			SettingsDisplaysSec:   "Authorized Displays (Explicit Opt-In)",
-			SettingsNoDisplays:    "No displays reported yet",
-			SettingsNoDisplayWarn: "Saved — select at least 1 display above before starting live desktop tutoring.",
-			SettingsAudioSec:      "Audio & Voice Input",
-			SettingsMicEnable:     "Enable Microphone (Optional)",
-			SettingsHandsFree:     "Hands-Free VAD + EchoGate (Coming in M2.5)",
-			SettingsOutputRoute:   "Audio Output Route",
-			SettingsToggleMaxSec:  "Toggle-PTT Max (5-120s)",
-			SettingsPrivacySec:    "Privacy Floors",
-			SettingsProtectTerm:   "Protect Terminal Windows",
-			SettingsHardFloor:     "Password managers, OS auth/lock, SecureInput & self-pollution checks cannot be disabled.",
-			SettingsBudgetSec:     "BYOK Session Budget Guardrails",
-			SettingsBudgetMin:     "Max Min",
-			SettingsBudgetSoft:    "Soft $",
-			SettingsBudgetHard:    "Hard $",
-			SettingsReduceMotion:  "Reduce Motion",
-			SettingsSaveBtn:       "Save Settings",
-			SettingsSavedOK:       "Settings saved",
-			SettingsInvalidNum:    "Please enter valid numbers for Toggle-PTT max seconds and budget limits.",
-			SettingsCloseBtn:      "Close",
+			SettingsTitle:             "Dive Makeup Control Center",
+			NavGeneral:                "General",
+			NavModels:                 "Models & Keys",
+			NavScreenPerms:            "Screen & Permissions",
+			NavVoice:                  "Voice",
+			NavPrivacyBudget:          "Privacy & Budget",
+			NavPracticeReplay:         "Practice & Replay",
+			SettingsLangLabel:         "Language",
+			SettingsAppearanceLabel:   "Appearance",
+			ThemeLightLabel:           "Light",
+			ThemeDarkLabel:            "Dark",
+			ThemeSystemLabel:          "System",
+			SettingsShortcutsSec:      "Global Shortcuts",
+			ShortcutVoiceLabel:        "Toggle Voice Input",
+			ShortcutStopLabel:         "Emergency Stop",
+			ProviderQwenName:          "Qwen Realtime",
+			ProviderQwenTag:           "Live Multimodal",
+			ProviderGeminiName:        "Gemini Live",
+			ProviderGeminiTag:         "Google AI",
+			ProviderMockName:          "Offline Practice",
+			ProviderMockTag:           "No Key Needed",
+			ProviderOfflineNote:       "Offline Practice runs locally with zero network and zero API keys.",
+			RegionCNLabel:             "China",
+			RegionIntlLabel:           "Global",
+			SettingsProviderSec:       "Models & Keys",
+			SettingsProvider:          "Provider",
+			SettingsQwenRegion:        "Region",
+			SettingsWorkspaceID:       "Workspace ID",
+			SettingsWorkspaceOptional: "Optional",
+			SettingsAPIKey:            "API Key",
+			SettingsKeySaved:          "Saved",
+			SettingsKeyNotSet:         "Not Set",
+			SettingsKeyEmpty:          "Enter an API key first.",
+			SettingsSaveKey:           "Save",
+			SettingsClearKey:          "Clear",
+			SettingsKeyNotice:         "Stored securely in OS Keychain.",
+			SettingsDisplaysSec:       "Authorized Displays",
+			SettingsNoDisplays:        "No displays detected yet",
+			SettingsNoDisplayWarn:     "Saved — select a display in Screen & Permissions before live tutoring.",
+			SettingsSystemSettingsBtn: "Settings",
+			DisplayPrimaryLabel:       "Primary Display",
+			DisplayExternalLabel:      "External Display",
+			SettingsAudioSec:          "Voice",
+			SettingsMicEnable:         "Enable Microphone",
+			SettingsHandsFree:         "Hands-Free Voice",
+			SettingsHandsFreeBadge:    "M2.5",
+			SettingsOutputRoute:       "Audio Output",
+			RouteAutoLabel:            "Auto",
+			RouteHeadphonesLabel:      "Headphones",
+			RouteSpeakerLabel:         "Speaker",
+			SettingsToggleMaxSec:      "Max Voice Clip (sec)",
+			SettingsPrivacySec:        "Privacy & Budget",
+			SettingsProtectTerm:       "Protect Terminal Windows",
+			SettingsHardFloor:         "Password managers, lock screens & secure inputs are always protected.",
+			SettingsBudgetSec:         "Session Guardrails",
+			SettingsBudgetMin:         "Max Min",
+			SettingsBudgetSoft:        "Warn ($)",
+			SettingsBudgetHard:        "Limit ($)",
+			SettingsReduceMotion:      "Reduce Motion",
+			SettingsSaveBtn:           "Save Changes",
+			SettingsSavedOK:           "Changes saved",
+			SettingsInvalidNum:        "Enter valid numbers for voice clip and budget limits.",
+			SettingsCloseBtn:          "Close",
+			SettingsReplayCardTitle:   "Task Replay",
+			SettingsOpenReplayBtn:     "Open Replay",
 
 			OnbTitle:               "Welcome to Dive Makeup",
-			OnbWelcomeHeading:      "Read-Only Real-Time Screen Tutor",
-			OnbWelcomeBody:         "Dive Makeup M1 observes only the display(s) you authorize and draws visual guidance overlays. It NEVER clicks, types, or requests Accessibility / Input Monitoring permissions.",
+			OnbWelcomeHeading:      "Real-Time Visual Screen Tutor",
+			OnbWelcomeBody:         "Observes only the display you authorize and guides with crisp visual overlays.",
+			OnbValueReadOnly:       "Read-Only Overlays",
+			OnbValueOffline:        "Offline Sandboxes",
+			OnbValueInstantStop:    "Instant Stop",
 			OnbStartBtn:            "Get Started",
 			OnbBackBtn:             "Back",
-			OnbPermHeading:         "Step 1 · Minimal Permissions",
-			OnbPermBody:            "Screen Recording is needed for live desktop observation; Microphone is optional (text mode always works). Accessibility is never requested in M1.",
+			OnbPermHeading:         "Enable Screen Recording",
+			OnbPermBody:            "Used only to observe your authorized screen — never controls mouse or keyboard.",
 			OnbScreenStatus:        "Screen Recording",
-			OnbMicStatus:           "Microphone (Optional)",
-			OnbOpenScreenBtn:       "Request / Open Screen Settings",
-			OnbOpenMicBtn:          "Request / Open Mic Settings",
-			OnbRecheckBtn:          "Recheck Permissions",
+			OnbMicStatus:           "Microphone",
+			OnbOpenScreenBtn:       "Open Settings",
+			OnbOpenMicBtn:          "Authorize",
+			OnbRecheckBtn:          "Recheck",
 			OnbRestartBtn:          "Restart to Apply",
-			OnbSkipOfflineBtn:      "Skip -> Offline Sandboxes",
+			OnbSkipOfflineBtn:      "Try Offline First",
 			OnbNextBtn:             "Continue",
-			OnbRecheckGranted:      "Screen Recording is granted — click Continue to proceed.",
-			OnbRecheckNeedsRestart: "Checked: if you enabled Screen Recording in macOS System Settings, macOS requires relaunching Dive Makeup to apply it — click Restart to Apply.",
-			OnbRecheckStillDenied:  "Checked: Screen Recording is still not granted. Enable Dive Makeup in System Settings, then restart the app.",
-			OnbMicRequestedHint:    "Triggered OS Microphone authorization — accept the system dialog or enable Dive Makeup in System Settings.",
-			OnbScreenRequestedHint: "Opened Screen Recording settings — enable Dive Makeup, then click Restart to Apply.",
-			OnbProviderHeading:     "Step 2 · Model Setup (BYOK or Offline)",
-			OnbProviderBody:        "Connect your own Qwen3.8 or Gemini Live API key via the OS credential store, or skip straight to zero-network offline practice sandboxes.",
-			OnbProviderReadyHint:   "Provider & API key configured — click Continue to practice or finish setup.",
-			OnbConfigureBYOKBtn:    "Open Settings (BYOK)",
-			OnbSkipProviderBtn:     "Skip & Practice Offline",
-			OnbPracticeHeading:     "Step 3 · Zero-Risk Offline Practice",
-			OnbPracticeBody:        "Try Dive Makeup's 3 built-in Clean-Room sandboxes in a visual preview window with live vector annotations — zero API keys, zero network, zero OS risk.",
-			OnbRunSandboxBtn:       "Run Sandbox",
-			OnbSandboxPassed:       "Passed",
-			OnbSandboxPending:      "Not run yet",
-			OnbSandboxWindowTitle:  "Dive Makeup · Offline Practice Sandbox",
-			OnbSandboxTargetLegend: "Live vector annotations are drawn directly over the offline practice workspace.",
-			OnbFinishHeading:       "You're Ready!",
-			OnbFinishBody:          "Use Hold-to-Talk, Quick Type, or Global Hotkeys (Toggle Voice: CmdOrCtrl+Shift+Space · Emergency Stop: CmdOrCtrl+Alt+Shift+E).",
-			OnbResetGuideBtn:       "Re-run Permissions & Sandboxes",
+			OnbRecheckGranted:      "Screen Recording is granted — click Continue.",
+			OnbRecheckNeedsRestart: "Enabled in macOS Settings? Click Restart to Apply.",
+			OnbRecheckStillDenied:  "Still not granted — enable Dive Makeup in System Settings.",
+			OnbMicRequestedHint:    "Microphone prompt sent — allow access or enable in System Settings.",
+			OnbScreenRequestedHint: "Opened Screen Recording settings — toggle Dive Makeup, then restart.",
+			OnbProviderHeading:     "Connect Your AI Model",
+			OnbProviderBody:        "Add your Qwen or Gemini API key in Control Center, or practice offline right away.",
+			OnbProviderReadyHint:   "Model and API key are ready.",
+			OnbConfigureBYOKBtn:    "Open Models & Keys",
+			OnbSkipProviderBtn:     "Practice Offline",
+			OnbPracticeHeading:     "Try an Offline Sandbox",
+			OnbPracticeBody:        "Test live screen annotations risk-free with built-in interactive scenes.",
+			OnbRunSandboxBtn:       "Try Now",
+			OnbSandboxPassed:       "Completed",
+			OnbSandboxPending:      "Ready",
+			OnbSandboxWindowTitle:  "Dive Makeup · Practice Sandbox",
+			OnbSandboxTargetLegend: "Live vector annotations drawn directly over the practice workspace.",
+			OnbFinishHeading:       "You're Ready",
+			OnbFinishBody:          "Use the floating LiveBar or global shortcuts anytime.",
+			OnbResetGuideBtn:       "Restart Guide",
 			OnbFinishBtn:           "Start Using Dive Makeup",
 
-			ReplayTitle:         "Dive Makeup Replay",
+			ReplayTitle:         "Task Replay",
 			ReplayPrev:          "Prev",
 			ReplayNext:          "Next",
 			ReplayReset:         "Reset",
 			ReplayClose:         "Close",
-			ReplayNoSteps:       "No steps loaded",
+			ReplayNoSteps:       "No steps recorded yet",
 			ReplayExclusionWarn: "Capture exclusion unverified — screen sharing paused",
-			ReplayHiddenTitle:   "Dive Makeup Replay (Hidden)",
-			ReplayHiddenDetail:  "Replay hidden: capture exclusion unverified and sharing suspension unconfirmed",
-			ReplayOfflineTitle:  "Offline Sandboxes (Read-Only Replay)",
-			ReplayBrokerUnavail: "Replay (Broker Unavailable)",
-			ReplayLoadFailed:    "Replay (Failed to Load Steps)",
+			ReplayHiddenTitle:   "Replay (Hidden)",
+			ReplayHiddenDetail:  "Replay hidden while capture exclusion is unverified",
+			ReplayOfflineTitle:  "Offline Sandbox Replay",
+			ReplayBrokerUnavail: "Replay Unavailable",
+			ReplayLoadFailed:    "Failed to Load Steps",
 			ReplayVerified:      "verified",
 			ReplayUnverified:    "unverified",
 
-			TrayTooltip:        "Dive Makeup · Read-Only Tutor",
+			TrayTooltip:        "Dive Makeup",
 			TrayShowLiveBar:    "Show LiveBar",
 			TrayHideLiveBar:    "Hide LiveBar",
-			TrayStartLive:      "Start Desktop Tutor",
+			TrayStartLive:      "Start Live Tutor",
 			TrayTogglePTT:      "Toggle Voice Input",
-			TrayInterrupt:      "Interrupt Reply",
-			TrayStopSession:    "End Session",
-			TrayOpenSettings:   "Settings…",
-			TrayOpenOnboarding: "Onboarding & Sandboxes…",
+			TrayInterrupt:      "Pause Reply",
+			TrayStopSession:    "Stop Session",
+			TrayOpenSettings:   "Control Center…",
+			TrayOpenOnboarding: "Setup Guide…",
 			TrayOpenReplay:     "Task Replay…",
 			TrayQuit:           "Quit Dive Makeup",
 		}
 	}
 	return Copy{
-		AppTitle:           "Dive Makeup · 实时引导",
-		ModeTutor:          "教学模式（只读）",
-		ModeExec:           "受控执行模式",
-		ModePaused:         "已暂停回答",
-		ModeStopped:        "会话已结束",
+		AppTitle:           "Dive Makeup",
+		ModeTutor:          "教学模式",
+		ModeExec:           "受控执行",
+		ModePaused:         "已暂停",
+		ModeStopped:        "已停止",
 		ModeSafetyStop:     "安全已暂停",
 		PTTIdle:            "按住说话",
-		PTTListening:       "聆听中…",
-		ScopeActiveDisp:    "锁定屏幕",
-		ScopeSingleWinSoon: "单窗(敬请期待)",
-		OpenInput:          "输入",
+		PTTListening:       "聆听中",
+		ScopeActiveDisp:    "当前屏幕",
+		ScopeSingleWinSoon: "单窗",
+		OpenInput:          "提问",
 		StartLive:          "开始教学",
-		Interrupt:          "打断",
+		Interrupt:          "打断回答",
 		Stop:               "停止",
+		MoreMenu:           "更多",
 		OpenSettings:       "设置",
 		OpenOnboarding:     "引导",
 		OpenReplay:         "回放",
 		HideLiveBar:        "隐藏",
-		SwitchToExec:       "开启执行…",
-		SwitchToTutor:      "切回只读",
+		SwitchToExec:       "开启受控执行…",
+		SwitchToTutor:      "切回只读教学",
 		ExecStarting:       "启动中…",
-		ExecConsentPrompt:  "将启动受控执行（需独立审批弹窗与接管监控），确认开启？",
+		ExecConsentPrompt:  "将启用受控执行（每步操作均需独立审批确认），确定开启？",
 		ExecConsentConfirm: "确认开启",
 		ExecConsentCancel:  "取消",
 		SwitchLang:         "EN",
+		MenuControlCenter:  "控制中心与设置",
+		MenuPermissions:    "屏幕与权限",
+		MenuSandboxes:      "练习沙盒",
+		MenuReplay:         "任务回放",
+		MenuHide:           "隐藏悬浮条",
+		MenuSwitchLang:     "Switch to English",
 		InputTitle:         "向 Dive Makeup 提问",
-		InputHint:          "输入你的问题或需要屏幕画圈指引的操作…（Esc 关闭）",
+		InputHint:          "输入你想让 AI 指引的操作…",
 		Submit:             "发送",
 		Cancel:             "关闭",
 		OverlayMarker:      "M0-SELF-POLLUTION-MARKER",
 		TranscriptPrefix:   "AI",
 
 		PermGranted:       "已授权",
+		PermNeedsRestart:  "需重启生效",
 		PermDenied:        "未授权",
-		PermNotDetermined: "尚未请求",
-		PermNotRequired:   "当前系统无需授权",
-		PermUnknown:       "未知状态",
+		PermNotDetermined: "未授权",
+		PermNotRequired:   "已就绪",
+		PermUnknown:       "未检测",
 
-		ExecErrInputMonitoring: "无法开启执行：请在 macOS「系统设置 → 隐私与安全性 → 输入监控」开启 Dive Makeup 后重试。",
-		ExecErrAccessibility:   "无法开启执行：请在 macOS「系统设置 → 隐私与安全性 → 辅助功能」开启 Dive Makeup 后重试。",
-		ExecErrOSPermissions:   "无法开启执行：请确认系统已授予「输入监控」与「辅助功能」权限后重试。",
-		ExecErrStoreLocked:     "无法开启执行：检测到另一个 Dive Makeup 实例正在占用本地任务数据库。",
-		ExecErrUnsafeDBPath:    "无法开启执行：数据目录包含不安全的符号链接或重定向点，已安全拒绝。",
-		ExecErrTicketMissing:   "启动执行失败：缺少 Broker 只读票据。",
-		ExecErrAuth:            "启动执行失败：Broker 双向身份认证未通过。",
-		ExecErrClosed:          "Broker 连接已断开，已切回只读教学模式。",
-		ExecErrCleanup:         "停止清理未确认，请检查后台 Broker 进程状态。",
-		ExecErrEmergencyStop:   "紧急停止未收到确认，请检查后台执行进程是否已退出。",
-		ExecErrGeneric:         "受控执行暂不可用，请检查系统权限或运行日志。",
+		ExecErrInputMonitoring: "请在「系统设置 → 隐私与安全性 → 输入监控」开启 Dive Makeup 后重试。",
+		ExecErrAccessibility:   "请在「系统设置 → 隐私与安全性 → 辅助功能」开启 Dive Makeup 后重试。",
+		ExecErrOSPermissions:   "请先授予系统「输入监控」与「辅助功能」权限后重试。",
+		ExecErrStoreLocked:     "另一个 Dive Makeup 实例正在使用本地任务库。",
+		ExecErrUnsafeDBPath:    "数据目录包含不安全的符号链接，已拒绝启动。",
+		ExecErrTicketMissing:   "启动失败：缺少后台只读票据。",
+		ExecErrAuth:            "启动失败：后台双向身份校验未通过。",
+		ExecErrClosed:          "后台执行连接已断开，已切回教学模式。",
+		ExecErrCleanup:         "停止清理未确认，请检查后台状态。",
+		ExecErrEmergencyStop:   "紧急停止未收到确认，请检查后台进程。",
+		ExecErrGeneric:         "受控执行暂不可用，请检查系统权限。",
 
-		SettingsTitle:         "Dive Makeup 设置",
-		SettingsProviderSec:   "实时模型提供方（BYOK）",
-		SettingsProvider:      "当前提供方",
-		SettingsQwenRegion:    "Qwen 区域",
-		SettingsWorkspaceID:   "Qwen3.8 Workspace ID（选填，单段 DNS 标签）",
-		SettingsAPIKey:        "API Key（只写 -> 系统凭据库）",
-		SettingsKeySaved:      "已安全存入系统凭据库",
-		SettingsKeyNotSet:     "未配置",
-		SettingsKeyEmpty:      "请先选择 Qwen 或 Gemini 并输入 API Key 后再点击保存。",
-		SettingsSaveKey:       "保存密钥",
-		SettingsClearKey:      "清除密钥",
-		SettingsKeyNotice:     "密钥绝不写入 config.json，点击保存后输入框立即清空。",
-		SettingsDisplaysSec:   "共享显示器（显式勾选授权）",
-		SettingsNoDisplays:    "暂未检测到显示器",
-		SettingsNoDisplayWarn: "配置已保存（提示：请在上方至少勾选 1 个显示器后再点「开始教学」）。",
-		SettingsAudioSec:      "音频与语音输入",
-		SettingsMicEnable:     "启用麦克风（可选）",
-		SettingsHandsFree:     "免提 VAD + EchoGate（M2.5 开发中，敬请期待）",
-		SettingsOutputRoute:   "音频输出路由",
-		SettingsToggleMaxSec:  "切换录音上限（5-120秒）",
-		SettingsPrivacySec:    "隐私安全下限",
-		SettingsProtectTerm:   "保护终端窗口（默认开启）",
-		SettingsHardFloor:     "密码管理器、系统认证/锁屏、安全输入与自污染阻断为不可关闭的安全下限。",
-		SettingsBudgetSec:     "BYOK 费用与时长护栏",
-		SettingsBudgetMin:     "最长分钟",
-		SettingsBudgetSoft:    "提醒 $",
-		SettingsBudgetHard:    "上限 $",
-		SettingsReduceMotion:  "减少动态效果（Reduce Motion）",
-		SettingsSaveBtn:       "保存设置",
-		SettingsSavedOK:       "设置已保存",
-		SettingsInvalidNum:    "请输入有效的数字（切换录音秒数、时长与预算上限）。",
-		SettingsCloseBtn:      "关闭",
+		SettingsTitle:             "Dive Makeup 控制中心",
+		NavGeneral:                "通用",
+		NavModels:                 "模型与密钥",
+		NavScreenPerms:            "屏幕与权限",
+		NavVoice:                  "语音",
+		NavPrivacyBudget:          "隐私与预算",
+		NavPracticeReplay:         "练习与回放",
+		SettingsLangLabel:         "界面语言",
+		SettingsAppearanceLabel:   "外观主题",
+		ThemeLightLabel:           "浅色",
+		ThemeDarkLabel:            "深色",
+		ThemeSystemLabel:          "跟随系统",
+		SettingsShortcutsSec:      "全局快捷键",
+		ShortcutVoiceLabel:        "切换语音输入",
+		ShortcutStopLabel:         "紧急停止",
+		ProviderQwenName:          "通义千问",
+		ProviderQwenTag:           "实时多模态",
+		ProviderGeminiName:        "Gemini Live",
+		ProviderGeminiTag:         "Google AI",
+		ProviderMockName:          "离线练习",
+		ProviderMockTag:           "无需密钥",
+		ProviderOfflineNote:       "离线练习完全在本地运行，无需联网与密钥。",
+		RegionCNLabel:             "中国内地",
+		RegionIntlLabel:           "国际 / 新加坡",
+		SettingsProviderSec:       "模型与密钥",
+		SettingsProvider:          "模型提供方",
+		SettingsQwenRegion:        "服务区域",
+		SettingsWorkspaceID:       "工作区 ID",
+		SettingsWorkspaceOptional: "选填",
+		SettingsAPIKey:            "API 密钥",
+		SettingsKeySaved:          "已安全保存",
+		SettingsKeyNotSet:         "未配置",
+		SettingsKeyEmpty:          "请先输入 API 密钥。",
+		SettingsSaveKey:           "保存",
+		SettingsClearKey:          "清除",
+		SettingsKeyNotice:         "密钥安全存入系统凭据库。",
+		SettingsDisplaysSec:       "选择允许 AI 观察的屏幕",
+		SettingsNoDisplays:        "暂未检测到显示器",
+		SettingsNoDisplayWarn:     "已保存 · 请在「屏幕与权限」勾选至少一块屏幕。",
+		SettingsSystemSettingsBtn: "系统设置",
+		DisplayPrimaryLabel:       "主显示器",
+		DisplayExternalLabel:      "外接显示器",
+		SettingsAudioSec:          "语音设置",
+		SettingsMicEnable:         "启用麦克风",
+		SettingsHandsFree:         "免提连续对话",
+		SettingsHandsFreeBadge:    "M2.5",
+		SettingsOutputRoute:       "音频输出设备",
+		RouteAutoLabel:            "自动",
+		RouteHeadphonesLabel:      "耳机",
+		RouteSpeakerLabel:         "扬声器",
+		SettingsToggleMaxSec:      "单次语音上限（秒）",
+		SettingsPrivacySec:        "隐私与预算",
+		SettingsProtectTerm:       "自动保护终端窗口",
+		SettingsHardFloor:         "密码管理器、系统锁屏与安全输入已始终受保护。",
+		SettingsBudgetSec:         "费用与时长护栏",
+		SettingsBudgetMin:         "最长（分钟）",
+		SettingsBudgetSoft:        "提醒 ($)",
+		SettingsBudgetHard:        "上限 ($)",
+		SettingsReduceMotion:      "减少动态效果",
+		SettingsSaveBtn:           "保存更改",
+		SettingsSavedOK:           "更改已保存",
+		SettingsInvalidNum:        "请检查语音时长或费用护栏数字格式。",
+		SettingsCloseBtn:          "关闭",
+		SettingsReplayCardTitle:   "任务回放",
+		SettingsOpenReplayBtn:     "打开回放",
 
 		OnbTitle:               "欢迎使用 Dive Makeup",
-		OnbWelcomeHeading:      "只读实时屏幕教学伙伴",
-		OnbWelcomeBody:         "Dive Makeup M1 仅观察您显式授权的屏幕并通过透明悬浮层画圈指引，绝不执行鼠标点击或键盘输入，也不申请辅助功能 / 输入监控权限。",
-		OnbStartBtn:            "开始设置",
+		OnbWelcomeHeading:      "实时视觉屏幕引导助手",
+		OnbWelcomeBody:         "仅观察你授权的画面并用屏幕标注指引，绝不擅自操作鼠标键盘。",
+		OnbValueReadOnly:       "只读屏幕标注",
+		OnbValueOffline:        "离线零风险沙盒",
+		OnbValueInstantStop:    "随时一键停止",
+		OnbStartBtn:            "开始使用",
 		OnbBackBtn:             "上一步",
-		OnbPermHeading:         "第 1 步 · 最小权限授权",
-		OnbPermBody:            "仅需“屏幕录制”用于实时画面观察；“麦克风”为可选（不授权也能随时文字提问）。M1 严禁申请辅助功能权限。",
-		OnbScreenStatus:        "屏幕录制权限",
-		OnbMicStatus:           "麦克风权限（可选）",
-		OnbOpenScreenBtn:       "请求 / 打开录屏设置",
-		OnbOpenMicBtn:          "请求 / 打开麦克风设置",
-		OnbRecheckBtn:          "重新检查权限",
+		OnbPermHeading:         "开启屏幕录制权限",
+		OnbPermBody:            "仅用于观察你授权的画面，绝不操作鼠标键盘。",
+		OnbScreenStatus:        "屏幕录制",
+		OnbMicStatus:           "麦克风",
+		OnbOpenScreenBtn:       "前往设置",
+		OnbOpenMicBtn:          "前往授权",
+		OnbRecheckBtn:          "重新检查",
 		OnbRestartBtn:          "重启以生效",
-		OnbSkipOfflineBtn:      "跳过 -> 离线沙盒体验",
-		OnbNextBtn:             "下一步",
-		OnbRecheckGranted:      "已检测到屏幕录制权限生效，请点击「下一步」继续。",
-		OnbRecheckNeedsRestart: "已重新检查：如果您刚在 macOS「系统设置 → 录屏与系统录音」中打开开关，macOS 要求退出并重新打开应用才会刷新权限，请点击「重启以生效」。",
-		OnbRecheckStillDenied:  "已重新检查：当前尚未检测到屏幕录制权限。请在系统设置勾选 Dive Makeup 后重启应用。",
-		OnbMicRequestedHint:    "已触发系统麦克风授权请求，请在弹窗中点击允许或在系统设置中开启。",
-		OnbScreenRequestedHint: "已注册并打开录屏设置：勾选 Dive Makeup 后，请点击「重启以生效」。",
-		OnbProviderHeading:     "第 2 步 · 模型配置（BYOK 或离线）",
-		OnbProviderBody:        "可配置您自己的 Qwen3.8 或 Gemini Live API Key（写入系统凭据库），或直接跳过先体验零网络离线练习沙盒。",
-		OnbProviderReadyHint:   "已检测到模型与 API Key 配置就绪，可点击「下一步」体验沙盒或完成设置。",
-		OnbConfigureBYOKBtn:    "打开设置（BYOK）",
-		OnbSkipProviderBtn:     "跳过并离线练习",
-		OnbPracticeHeading:     "第 3 步 · 零风险离线练习",
-		OnbPracticeBody:        "在可视化练习窗中体验 3 个原创零风险沙盒，直观查看矢量画圈标注与确定性评分，无需密钥、无需网络。",
-		OnbRunSandboxBtn:       "运行沙盒",
-		OnbSandboxPassed:       "已通过",
-		OnbSandboxPending:      "未完成",
-		OnbSandboxWindowTitle:  "Dive Makeup · 离线可视化练习沙盒",
-		OnbSandboxTargetLegend: "AI 标注将直接绘制在当前离线练习画布之上，零风险验证画圈定位效果。",
-		OnbFinishHeading:       "准备就绪！",
-		OnbFinishBody:          "随时通过按住说话、快捷输入或全局热键提问（切换录音：CmdOrCtrl+Shift+Space · 紧急停止：CmdOrCtrl+Alt+Shift+E）。",
-		OnbResetGuideBtn:       "重新查看权限与练习沙盒",
+		OnbSkipOfflineBtn:      "先试离线沙盒",
+		OnbNextBtn:             "继续",
+		OnbRecheckGranted:      "屏幕录制已授权，点击「继续」即可下一步。",
+		OnbRecheckNeedsRestart: "已在 macOS 开启开关？请点击「重启以生效」。",
+		OnbRecheckStillDenied:  "暂未检测到授权，请在系统设置开启后重试。",
+		OnbMicRequestedHint:    "已发起麦克风授权请求，请在系统弹窗中允许。",
+		OnbScreenRequestedHint: "已打开录屏设置，勾选 Dive Makeup 后点击「重启以生效」。",
+		OnbProviderHeading:     "连接你的实时模型",
+		OnbProviderBody:        "在控制中心填入通义千问或 Gemini 密钥，或先体验离线沙盒。",
+		OnbProviderReadyHint:   "模型与密钥已就绪。",
+		OnbConfigureBYOKBtn:    "前往配置密钥",
+		OnbSkipProviderBtn:     "先试离线练习",
+		OnbPracticeHeading:     "体验内置练习沙盒",
+		OnbPracticeBody:        "无需联网与密钥，直接感受实时屏幕矢量标注效果。",
+		OnbRunSandboxBtn:       "立即体验",
+		OnbSandboxPassed:       "已完成",
+		OnbSandboxPending:      "待体验",
+		OnbSandboxWindowTitle:  "Dive Makeup · 练习沙盒",
+		OnbSandboxTargetLegend: "实时矢量标注直接绘制在练习画布上方。",
+		OnbFinishHeading:       "准备就绪",
+		OnbFinishBody:          "随时通过悬浮灵动条或全局快捷键唤醒引导。",
+		OnbResetGuideBtn:       "重新引导",
 		OnbFinishBtn:           "开始使用 Dive Makeup",
 
-		ReplayTitle:         "Dive Makeup 任务回放",
+		ReplayTitle:         "任务回放",
 		ReplayPrev:          "上一步",
 		ReplayNext:          "下一步",
 		ReplayReset:         "重置",
 		ReplayClose:         "关闭",
-		ReplayNoSteps:       "暂无可回放步骤",
-		ReplayExclusionWarn: "采集排除尚未验证，已安全暂停屏幕共享",
-		ReplayHiddenTitle:   "Dive Makeup 任务回放（已隐藏）",
-		ReplayHiddenDetail:  "为防自污染泄漏，采集排除未验证且共享暂停未确认时已隐藏回放内容",
-		ReplayOfflineTitle:  "离线练习沙盒（只读回放）",
-		ReplayBrokerUnavail: "任务回放（Broker 未连接）",
-		ReplayLoadFailed:    "任务回放（步骤加载失败）",
+		ReplayNoSteps:       "暂无回放步骤",
+		ReplayExclusionWarn: "采集排除未验证，已暂停屏幕共享",
+		ReplayHiddenTitle:   "任务回放（已隐藏）",
+		ReplayHiddenDetail:  "采集排除未验证且共享暂停未确认，已隐藏回放内容",
+		ReplayOfflineTitle:  "离线沙盒回放",
+		ReplayBrokerUnavail: "回放暂不可用",
+		ReplayLoadFailed:    "加载步骤失败",
 		ReplayVerified:      "已验证",
 		ReplayUnverified:    "未验证",
 
-		TrayTooltip:        "Dive Makeup · 只读实时教学",
-		TrayShowLiveBar:    "显示悬浮控制栏",
-		TrayHideLiveBar:    "隐藏悬浮控制栏",
-		TrayStartLive:      "开始桌面教学",
-		TrayTogglePTT:      "切换语音录音",
+		TrayTooltip:        "Dive Makeup",
+		TrayShowLiveBar:    "显示悬浮条",
+		TrayHideLiveBar:    "隐藏悬浮条",
+		TrayStartLive:      "开始实时教学",
+		TrayTogglePTT:      "切换语音输入",
 		TrayInterrupt:      "打断当前回答",
-		TrayStopSession:    "结束当前会话",
-		TrayOpenSettings:   "打开设置…",
-		TrayOpenOnboarding: "引导与离线沙盒…",
+		TrayStopSession:    "结束会话",
+		TrayOpenSettings:   "控制中心…",
+		TrayOpenOnboarding: "使用引导…",
 		TrayOpenReplay:     "任务回放…",
 		TrayQuit:           "退出 Dive Makeup",
 	}

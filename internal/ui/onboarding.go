@@ -34,6 +34,8 @@ func localizedPermissionStatus(lang Language, raw string) string {
 // M1 strictly requests Screen Recording + optional Microphone ONLY (never Accessibility).
 type OnboardingUIState struct {
 	Lang               *ui.Signal[Language]
+	Theme              *ui.Signal[ThemeMode]
+	ReduceMotion       *ui.Signal[bool]
 	Step               *ui.Signal[control.OnboardingStep]
 	ScreenPermStatus   *ui.Signal[string]
 	MicPermStatus      *ui.Signal[string]
@@ -67,6 +69,8 @@ func NewOnboardingUIState(langSig *ui.Signal[Language], initial control.Onboardi
 	sbCopy := slices.Clone(initial.CompletedSandboxes)
 	return &OnboardingUIState{
 		Lang:               langSig,
+		Theme:              ui.NewSignal(ThemeLight),
+		ReduceMotion:       ui.NewSignal(false),
 		Step:               ui.NewSignal(initial.Step),
 		ScreenPermStatus:   ui.NewSignal(perms.ScreenRecording),
 		MicPermStatus:      ui.NewSignal(perms.Microphone),
@@ -83,13 +87,13 @@ func (st *OnboardingUIState) SetCompletedSandboxes(ids []string) {
 	st.CompletedSandboxes.Set(&cp)
 }
 
-// OnboardingWindowOptions configures the native M1 Onboarding wizard window.
-// Caller MUST apply win.SetContentProtection(true) immediately after creation (Pi P1-5).
+// OnboardingWindowOptions configures the minimalist Glacier Onboarding wizard window.
+// Caller MUST apply win.SetContentProtection(true) immediately after creation.
 func OnboardingWindowOptions(state *OnboardingUIState) mygo.WindowOptions {
 	return mygo.WindowOptions{
 		Title:         copyFor(state.Lang.Get()).OnbTitle,
-		Width:         600,
-		Height:        500,
+		Width:         640,
+		Height:        520,
 		Hidden:        true,
 		DisableResize: false,
 		Content:       ui.View(func() { RenderOnboarding(state) }),
@@ -100,253 +104,445 @@ var (
 	onbRoot = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(22),
-		s.Gap(14),
-		s.Background(s.Hex("#0F172A")),
+		s.Background(tokCanvas),
 	)
-	onbHeading = s.Of(
-		s.FontSize(18),
-		s.TextColor(s.Hex("#F8FAFC")),
-	)
-	onbBody = s.Of(
-		s.FontSize(13),
-		s.TextColor(s.Hex("#CBD5E1")),
-	)
-	onbStatusInfo = s.Of(
-		s.FontSize(12),
-		s.TextColor(s.Hex("#93C5FD")),
-	)
-	onbCard = s.Of(
+	onbCenterWrap = s.Of(
 		s.Width(s.Fill),
-		s.Padding(12),
+		s.Padding(s.Pad(22, 34, 20, 34)),
+		s.Gap(14),
+		s.Align(s.Center),
+	)
+	onbHeroHeading = s.Of(
+		s.FontSize(22),
+		s.FontWeight(s.Semibold),
+		s.TextColor(tokInkPrimary),
+		s.LetterSpacing(-0.4),
+		s.TextAlign(s.Center),
+	)
+	onbHeroSub = s.Of(
+		s.FontSize(14),
+		s.TextColor(tokInkSecondary),
+		s.TextAlign(s.Center),
+		s.MaxWidth(480),
+	)
+	onbCenteredCard = s.Of(
+		styleCard,
+		s.MaxWidth(500),
+	)
+	onbFooterRow = s.Of(
+		s.Width(s.Fill),
+		s.MaxWidth(500),
 		s.Gap(8),
-		s.Radius(10),
-		s.Background(s.Hex("#1E293B")),
+		s.Align(s.Center),
 	)
 )
 
-// RenderOnboarding builds the 100% Native Signals UI 5-step onboarding wizard with ScrollView,
-// bilingual permission labels, explicit macOS TCC restart button, Back navigation, and Reset (Audit P0-1/P0-5/P1-4/P1-6).
+func onboardingStepIndex(step control.OnboardingStep) int {
+	switch step {
+	case control.OnboardingStepWelcome:
+		return 0
+	case control.OnboardingStepPermissions:
+		return 1
+	case control.OnboardingStepProviderSetup:
+		return 2
+	case control.OnboardingStepPractice:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func renderOnboardingProgress(step control.OnboardingStep) {
+	idx := onboardingStepIndex(step)
+	// Map 5 steps cleanly onto 4 crisp progress bars (Welcome=1st, Perms=2nd, Provider=3rd, Practice/Complete=4th).
+	filled := idx + 1
+	if filled > 4 {
+		filled = 4
+	}
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		for i := 0; i < 4; i++ {
+			col := tokBorder
+			if i < filled {
+				col = tokAccent
+			}
+			ui.Box().Style(s.Width(40), s.Height(4), s.Radius(2), s.Background(col))
+		}
+	})
+}
+
+func renderOnboardingHero(title, subtitle string, reduceFn func() bool) {
+	ui.Column().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		RenderGlacierOrb(54, nil, reduceFn)
+		ui.Text(title).Style(onbHeroHeading)
+		ui.Text(subtitle).Style(onbHeroSub)
+	})
+}
+
+// RenderOnboarding builds the 100% Native Signals minimalist Glacier Ceramic Onboarding wizard.
 func RenderOnboarding(state *OnboardingUIState) {
 	ctx := ui.Current()
-	ctx.SetTheme(ui.DarkTheme())
+	mode := ThemeLight
+	if state.Theme != nil {
+		mode = state.Theme.Peek()
+	}
+	applyGlacierTheme(ctx, mode, false)
+	if state.Theme != nil {
+		ui.Watch(func() ThemeMode { return state.Theme.Get() }, func(next, _ ThemeMode) {
+			applyGlacierTheme(ctx, next, false)
+		})
+	}
 	if state.OnContext != nil {
 		state.OnContext(ctx)
 	}
 
+	reduceFn := func() bool {
+		return state.ReduceMotion != nil && state.ReduceMotion.Get()
+	}
+
 	ui.ScrollView().Style(onbRoot).Children(func() {
-		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(14))).Children(func() {
+		ui.Column().Style(onbCenterWrap).Children(func() {
 			ui.Dynamic(func() {
 				lang := state.Lang.Get()
 				c := copyFor(lang)
 				step := state.Step.Get()
 
+				renderOnboardingProgress(step)
+
 				switch step {
 				case control.OnboardingStepWelcome:
-					ui.Text(c.OnbWelcomeHeading).Style(onbHeading)
-					ui.Text(c.OnbWelcomeBody).Style(onbBody)
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10))).Children(func() {
-						ui.Spacer()
-						ui.PrimaryButton(c.OnbStartBtn).OnClick(func() {
+					renderOnboardingHero(c.OnbWelcomeHeading, c.OnbWelcomeBody, reduceFn)
+
+					// 3 crisp value pills inside a calm ceramic card
+					ui.Row().Style(onbCenteredCard, s.Justify(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
+						pills := []struct {
+							Icon *ui.SVG
+							Text string
+						}{
+							{iconShield, c.OnbValueReadOnly},
+							{iconLayers, c.OnbValueOffline},
+							{iconStop, c.OnbValueInstantStop},
+						}
+						for _, p := range pills {
+							ui.Row().Style(
+								s.Padding(s.Pad(8, 12)),
+								s.Gap(7),
+								s.Align(s.Center),
+								s.Radius(10),
+								s.Background(tokSurfaceSubtle),
+								s.BorderWidth(1),
+								s.BorderColor(tokBorder),
+							).Children(func() {
+								ui.Icon(p.Icon).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
+								ui.Text(p.Text).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+							})
+						}
+					})
+
+					ui.Row().Style(onbFooterRow, s.Justify(s.Center)).Children(func() {
+						ui.Row().Style(stylePrimaryPillBtn, s.Padding(s.Pad(10, 28))).Label(c.OnbStartBtn).OnClick(func() {
 							if state.OnStart != nil {
 								state.OnStart()
 							} else {
 								state.Step.Set(control.OnboardingStepPermissions)
 							}
+						}).Children(func() {
+							ui.Text(c.OnbStartBtn).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
 						})
 					})
 
 				case control.OnboardingStepPermissions:
-					ui.Text(c.OnbPermHeading).Style(onbHeading)
-					ui.Text(c.OnbPermBody).Style(onbBody)
+					renderOnboardingHero(c.OnbPermHeading, c.OnbPermBody, reduceFn)
 
 					srRaw := state.ScreenPermStatus.Get()
 					micRaw := state.MicPermStatus.Get()
 					srNotRequired := strings.EqualFold(strings.TrimSpace(srRaw), "not_required")
 					srGranted := strings.EqualFold(strings.TrimSpace(srRaw), "granted") || srNotRequired
+					micGranted := strings.EqualFold(strings.TrimSpace(micRaw), "granted") || strings.EqualFold(strings.TrimSpace(micRaw), "not_required")
+					showRestart := !srGranted && (state.ShowRestartButton.Get() || runtime.GOOS == "darwin")
 
-					ui.Column().Style(onbCard).Children(func() {
-						ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))).Children(func() {
-							ui.Text(c.OnbScreenStatus + ": " + localizedPermissionStatus(lang, srRaw)).Style(onbBody)
+					srPillText := localizedPermissionStatus(lang, srRaw)
+					if showRestart {
+						srPillText = c.PermNeedsRestart
+					}
+
+					ui.Column().Style(onbCenteredCard).Children(func() {
+						// Screen Recording Row
+						ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+							renderIconTile(iconMonitor, tokAccentSoft, tokAccent)
+							ui.Column().Style(s.Gap(4), s.Align(s.Start)).Children(func() {
+								ui.Text(c.OnbScreenStatus).Style(styleBodyLabel)
+								renderStatusPill(func() string { return srPillText }, func() statusTone {
+									if showRestart {
+										return toneWarn
+									}
+									return permStatusTone(srRaw)
+								})
+							})
 							ui.Spacer()
 							if !srNotRequired {
-								ui.Button(c.OnbOpenScreenBtn).OnClick(func() {
+								ui.Row().Style(styleGhostPillBtn).Label(c.OnbOpenScreenBtn).OnClick(func() {
 									if state.OnOpenScreenSetting != nil {
 										state.OnOpenScreenSetting()
 									}
+								}).Children(func() {
+									ui.Text(c.OnbOpenScreenBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokAccentInk), s.NoWrap(true))
 								})
 							}
 						})
-						ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))).Children(func() {
-							ui.Text(c.OnbMicStatus + ": " + localizedPermissionStatus(lang, micRaw)).Style(onbBody)
-							ui.Spacer()
-							ui.Button(c.OnbOpenMicBtn).OnClick(func() {
-								if state.OnOpenMicSetting != nil {
-									state.OnOpenMicSetting()
-								}
+
+						renderGlacierDivider()
+
+						// Microphone Row
+						ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+							micBg := tokAccentSoft
+							micFg := tokAccent
+							if micGranted {
+								micBg = tokStatusOKBg
+								micFg = tokStatusOKFg
+							}
+							renderIconTile(iconMic, micBg, micFg)
+							ui.Column().Style(s.Gap(4), s.Align(s.Start)).Children(func() {
+								ui.Text(c.OnbMicStatus).Style(styleBodyLabel)
+								renderStatusPill(func() string { return localizedPermissionStatus(lang, micRaw) }, func() statusTone {
+									return permStatusTone(micRaw)
+								})
 							})
+							ui.Spacer()
+							if micGranted {
+								ui.Box().Style(s.Width(28), s.Height(28), s.Radius(14), s.Align(s.Center), s.Justify(s.Center), s.Background(tokStatusOKBg)).Children(func() {
+									ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(tokStatusOKFg))
+								})
+							} else {
+								ui.Row().Style(styleGhostPillBtn).Label(c.OnbOpenMicBtn).OnClick(func() {
+									if state.OnOpenMicSetting != nil {
+										state.OnOpenMicSetting()
+									}
+								}).Children(func() {
+									ui.Text(c.OnbOpenMicBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+								})
+							}
 						})
 					})
 
-					// Two clean action rows prevent cramped overflow on compact laptops and keep
-					// "Restart to Apply" permanently accessible on macOS whenever Screen Recording is not yet granted.
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-						ui.Button(c.OnbBackBtn).OnClick(func() {
+					// Clean two-zone footer: understated left links + right Recheck + ONE primary cobalt CTA
+					ui.Row().Style(onbFooterRow).Children(func() {
+						ui.Row().Style(styleTextLinkBtn).Label(c.OnbBackBtn).OnClick(func() {
 							if state.OnBack != nil {
 								state.OnBack()
 							}
+						}).Children(func() {
+							ui.Text(c.OnbBackBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkMuted), s.NoWrap(true))
 						})
-						ui.Button(c.OnbSkipOfflineBtn).OnClick(func() {
+						ui.Row().Style(styleTextLinkBtn).Label(c.OnbSkipOfflineBtn).OnClick(func() {
 							if state.OnSkipOffline != nil {
 								state.OnSkipOffline()
 							}
+						}).Children(func() {
+							ui.Text(c.OnbSkipOfflineBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkMuted), s.NoWrap(true))
 						})
 						ui.Spacer()
-						ui.Button(c.OnbRecheckBtn).OnClick(func() {
+						ui.Row().Style(styleGhostPillBtn).Label(c.OnbRecheckBtn).OnClick(func() {
 							if state.OnRecheckPerms != nil {
 								state.OnRecheckPerms()
 							}
+						}).Children(func() {
+							ui.Icon(iconRefresh).Style(s.Width(13), s.Height(13), s.TextColor(tokInkSecondary))
+							ui.Text(c.OnbRecheckBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 						})
-					})
-
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-						ui.Spacer()
-						showRestart := state.ShowRestartButton.Get() || (runtime.GOOS == "darwin" && !srGranted)
-						if showRestart && !srGranted {
-							ui.PrimaryButton(c.OnbRestartBtn).OnClick(func() {
+						if showRestart {
+							ui.Row().Style(stylePrimaryPillBtn).Label(c.OnbRestartBtn).OnClick(func() {
 								if state.OnRestartAfterTCC != nil {
 									state.OnRestartAfterTCC()
 								}
+							}).Children(func() {
+								ui.Text(c.OnbRestartBtn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
 							})
-							ui.Button(c.OnbNextBtn).OnClick(func() {
+							ui.Row().Style(styleTextLinkBtn).Label(c.OnbNextBtn).OnClick(func() {
 								if state.OnContinuePerms != nil {
 									state.OnContinuePerms()
 								}
+							}).Children(func() {
+								ui.Text(c.OnbNextBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkSecondary), s.NoWrap(true))
 							})
 						} else {
-							ui.PrimaryButton(c.OnbNextBtn).OnClick(func() {
+							ui.Row().Style(stylePrimaryPillBtn).Label(c.OnbNextBtn).OnClick(func() {
 								if state.OnContinuePerms != nil {
 									state.OnContinuePerms()
 								}
+							}).Children(func() {
+								ui.Text(c.OnbNextBtn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
 							})
 						}
 					})
 
 				case control.OnboardingStepProviderSetup:
-					ui.Text(c.OnbProviderHeading).Style(onbHeading)
-					ui.Text(c.OnbProviderBody).Style(onbBody)
+					renderOnboardingHero(c.OnbProviderHeading, c.OnbProviderBody, reduceFn)
 					ready := state.ProviderReady != nil && state.ProviderReady.Get()
-					if ready {
-						ui.Text(c.OnbProviderReadyHint).Style(onbStatusInfo)
-					}
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-						ui.Button(c.OnbBackBtn).OnClick(func() {
+
+					ui.Row().Style(onbCenteredCard, s.Align(s.Center)).Children(func() {
+						renderIconTile(iconSparkles, tokAccentSoft, tokAccent)
+						ui.Column().Style(s.Gap(4), s.Grow(1), s.Align(s.Start)).Children(func() {
+							ui.Text(c.NavModels).Style(styleBodyLabel)
+							renderStatusPill(func() string {
+								if ready {
+									return c.OnbProviderReadyHint
+								}
+								return c.SettingsKeyNotSet
+							}, func() statusTone {
+								if ready {
+									return toneOK
+								}
+								return toneWarn
+							})
+						})
+						btnStyle := stylePrimaryPillBtn
+						txtCol := s.Hex("#FFFFFF")
+						if ready {
+							btnStyle = styleGhostPillBtn
+							txtCol = tokInkPrimary
+						}
+						ui.Row().Style(btnStyle).Label(c.OnbConfigureBYOKBtn).OnClick(func() {
+							if state.OnOpenSettings != nil {
+								state.OnOpenSettings()
+							}
+						}).Children(func() {
+							ui.Text(c.OnbConfigureBYOKBtn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(txtCol), s.NoWrap(true))
+						})
+					})
+
+					ui.Row().Style(onbFooterRow).Children(func() {
+						ui.Row().Style(styleTextLinkBtn).Label(c.OnbBackBtn).OnClick(func() {
 							if state.OnBack != nil {
 								state.OnBack()
 							}
+						}).Children(func() {
+							ui.Text(c.OnbBackBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkMuted), s.NoWrap(true))
 						})
-						ui.Button(c.OnbSkipProviderBtn).OnClick(func() {
+						ui.Row().Style(styleTextLinkBtn).Label(c.OnbSkipProviderBtn).OnClick(func() {
 							if state.OnSkipProvider != nil {
 								state.OnSkipProvider()
 							}
+						}).Children(func() {
+							ui.Text(c.OnbSkipProviderBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkMuted), s.NoWrap(true))
 						})
 						ui.Spacer()
+						nextStyle := styleGhostPillBtn
+						nextTxt := tokInkPrimary
 						if ready {
-							ui.Button(c.OnbConfigureBYOKBtn).OnClick(func() {
-								if state.OnOpenSettings != nil {
-									state.OnOpenSettings()
-								}
-							})
-							ui.PrimaryButton(c.OnbNextBtn).OnClick(func() {
-								if state.OnContinueProvider != nil {
-									state.OnContinueProvider()
-								} else if state.OnSkipProvider != nil {
-									state.OnSkipProvider()
-								}
-							})
-						} else {
-							ui.PrimaryButton(c.OnbConfigureBYOKBtn).OnClick(func() {
-								if state.OnOpenSettings != nil {
-									state.OnOpenSettings()
-								}
-							})
-							ui.Button(c.OnbNextBtn).OnClick(func() {
-								if state.OnContinueProvider != nil {
-									state.OnContinueProvider()
-								} else if state.OnSkipProvider != nil {
-									state.OnSkipProvider()
-								}
-							})
+							nextStyle = stylePrimaryPillBtn
+							nextTxt = s.Hex("#FFFFFF")
 						}
+						ui.Row().Style(nextStyle).Label(c.OnbNextBtn).OnClick(func() {
+							if state.OnContinueProvider != nil {
+								state.OnContinueProvider()
+							} else if state.OnSkipProvider != nil {
+								state.OnSkipProvider()
+							}
+						}).Children(func() {
+							ui.Text(c.OnbNextBtn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(nextTxt), s.NoWrap(true))
+						})
 					})
 
 				case control.OnboardingStepPractice:
-					ui.Text(c.OnbPracticeHeading).Style(onbHeading)
-					ui.Text(c.OnbPracticeBody).Style(onbBody)
+					renderOnboardingHero(c.OnbPracticeHeading, c.OnbPracticeBody, reduceFn)
 
 					var completed []string
 					if ptr := state.CompletedSandboxes.Get(); ptr != nil {
 						completed = *ptr
 					}
-					for _, sb := range tutor.AllSandboxes() {
-						spec := sb
-						title := spec.TitleZH
-						if lang == LangEN {
-							title = spec.TitleEN
-						}
-						status := c.OnbSandboxPending
-						if slices.Contains(completed, spec.ID) {
-							status = c.OnbSandboxPassed
-						}
-						ui.Row().Style(onbCard, s.Align(s.Center)).Children(func() {
-							ui.Text(title + " · " + status).Style(onbBody)
-							ui.Spacer()
-							ui.PrimaryButton(c.OnbRunSandboxBtn).OnClick(func() {
-								if state.OnRunSandbox != nil {
-									state.OnRunSandbox(spec.ID)
-								}
+					ui.Column().Style(onbCenteredCard, s.Padding(s.Pad(14, 18)), s.Gap(10)).Children(func() {
+						all := tutor.AllSandboxes()
+						for i, sb := range all {
+							spec := sb
+							title := spec.TitleZH
+							if lang == LangEN {
+								title = spec.TitleEN
+							}
+							passed := slices.Contains(completed, spec.ID)
+							if i > 0 {
+								renderGlacierDivider()
+							}
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+								renderIconTile(iconLayers, tokAccentSoft, tokAccent)
+								ui.Column().Style(s.Gap(4), s.Grow(1), s.Align(s.Start)).Children(func() {
+									ui.Text(title).Style(styleBodyLabel)
+									renderStatusPill(func() string {
+										if passed {
+											return c.OnbSandboxPassed
+										}
+										return c.OnbSandboxPending
+									}, func() statusTone {
+										if passed {
+											return toneOK
+										}
+										return toneNeutral
+									})
+								})
+								ui.Row().Style(styleGhostPillBtn).Label(c.OnbRunSandboxBtn).OnClick(func() {
+									if state.OnRunSandbox != nil {
+										state.OnRunSandbox(spec.ID)
+									}
+								}).Children(func() {
+									ui.Text(c.OnbRunSandboxBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokAccentInk), s.NoWrap(true))
+								})
 							})
-						})
-					}
+						}
+					})
 
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-						ui.Button(c.OnbBackBtn).OnClick(func() {
+					ui.Row().Style(onbFooterRow).Children(func() {
+						ui.Row().Style(styleTextLinkBtn).Label(c.OnbBackBtn).OnClick(func() {
 							if state.OnBack != nil {
 								state.OnBack()
 							}
+						}).Children(func() {
+							ui.Text(c.OnbBackBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkMuted), s.NoWrap(true))
 						})
 						ui.Spacer()
-						ui.PrimaryButton(c.OnbFinishBtn).OnClick(func() {
+						ui.Row().Style(stylePrimaryPillBtn).Label(c.OnbFinishBtn).OnClick(func() {
 							if state.OnFinish != nil {
 								state.OnFinish()
 							} else {
 								state.Step.Set(control.OnboardingStepComplete)
 							}
+						}).Children(func() {
+							ui.Text(c.OnbFinishBtn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
 						})
 					})
 
 				default: // OnboardingStepComplete
-					ui.Text(c.OnbFinishHeading).Style(onbHeading)
-					ui.Text(c.OnbFinishBody).Style(onbBody)
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-						ui.Button(c.OnbResetGuideBtn).OnClick(func() {
+					renderOnboardingHero(c.OnbFinishHeading, c.OnbFinishBody, reduceFn)
+
+					ui.Column().Style(onbCenteredCard).Children(func() {
+						renderShortcutRow(c.ShortcutVoiceLabel, []string{"Cmd / Ctrl", "Shift", "Space"})
+						renderGlacierDivider()
+						renderShortcutRow(c.ShortcutStopLabel, []string{"Cmd / Ctrl", "Alt", "Shift", "E"})
+					})
+
+					ui.Row().Style(onbFooterRow).Children(func() {
+						ui.Row().Style(styleTextLinkBtn).Label(c.OnbResetGuideBtn).OnClick(func() {
 							if state.OnResetGuide != nil {
 								state.OnResetGuide()
 							} else {
 								state.Step.Set(control.OnboardingStepPermissions)
 							}
+						}).Children(func() {
+							ui.Text(c.OnbResetGuideBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkMuted), s.NoWrap(true))
 						})
 						ui.Spacer()
-						ui.PrimaryButton(c.OnbFinishBtn).OnClick(func() {
+						ui.Row().Style(stylePrimaryPillBtn).Label(c.OnbFinishBtn).OnClick(func() {
 							if state.OnFinish != nil {
 								state.OnFinish()
 							}
+						}).Children(func() {
+							ui.Text(c.OnbFinishBtn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
 						})
 					})
 				}
 
 				if msg := strings.TrimSpace(state.StatusMessage.Get()); msg != "" {
-					ui.Text(msg).Style(onbStatusInfo)
+					ui.Row().Style(s.MaxWidth(500), s.Padding(s.Pad(6, 14)), s.Radius(10), s.Background(tokAccentSoft)).Children(func() {
+						ui.Text(msg).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokAccentInk))
+					})
 				}
 			})
 		})

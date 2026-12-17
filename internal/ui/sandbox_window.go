@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -14,9 +15,10 @@ import (
 )
 
 // SandboxPreviewState drives the interactive offline visual practice sandbox window so users
-// see the mock flyer/mixer/expense workspace AND live vector annotations painted directly on it (Audit P0-6).
+// see the mock flyer/mixer/expense workspace AND live vector annotations painted directly on it.
 type SandboxPreviewState struct {
 	Lang       *ui.Signal[Language]
+	Theme      *ui.Signal[ThemeMode]
 	SandboxID  *ui.Signal[string]
 	PassedText *ui.Signal[string]
 	OverlayMgr *OverlayManager
@@ -33,6 +35,7 @@ func NewSandboxPreviewState(langSig *ui.Signal[Language], mgr *OverlayManager) *
 	}
 	return &SandboxPreviewState{
 		Lang:       langSig,
+		Theme:      ui.NewSignal(ThemeLight),
 		SandboxID:  ui.NewSignal(tutor.SandboxFlyerAnnotateID),
 		PassedText: ui.NewSignal(""),
 		OverlayMgr: mgr,
@@ -56,22 +59,23 @@ var (
 	sandboxShell = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(16),
-		s.Gap(10),
-		s.Background(s.Hex("#0F172A")),
+		s.Padding(20),
+		s.Gap(12),
+		s.Background(tokCanvas),
 	)
 	sandboxHeaderRow = s.Of(
 		s.Width(s.Fill),
-		s.Gap(8),
+		s.Gap(10),
 		s.Align(s.Center),
 	)
 	sandboxCanvasStyle = s.Of(
 		s.Width(s.Fill),
 		s.Grow(1),
-		s.Radius(12),
-		s.Background(s.Hex("#F8FBFF")),
+		s.Radius(14),
+		s.Background(s.Hex("#FFFFFF")),
 		s.BorderWidth(1),
-		s.BorderColor(s.Hex("#BFDBFE")),
+		s.BorderColor(tokBorder),
+		s.Shadow(shadowCard),
 	)
 )
 
@@ -79,7 +83,16 @@ var (
 // and projects live annotations from OverlayManager onto the exact scaled target coordinates.
 func RenderSandboxPreview(state *SandboxPreviewState) {
 	ctx := ui.Current()
-	ctx.SetTheme(ui.DarkTheme())
+	mode := ThemeLight
+	if state.Theme != nil {
+		mode = state.Theme.Peek()
+	}
+	applyGlacierTheme(ctx, mode, false)
+	if state.Theme != nil {
+		ui.Watch(func() ThemeMode { return state.Theme.Get() }, func(next, _ ThemeMode) {
+			applyGlacierTheme(ctx, next, false)
+		})
+	}
 	if state.OnContext != nil {
 		state.OnContext(ctx)
 	}
@@ -118,7 +131,6 @@ func RenderSandboxPreview(state *SandboxPreviewState) {
 	for _, sb := range tutor.AllSandboxes() {
 		ensureSubscribed(sb.DisplayID)
 	}
-	// Codex P2-8: Also ensure subscription whenever SandboxID changes (handles stores created after mount).
 	ui.Watch(func() string { return state.SandboxID.Get() }, func(nextID, _ string) {
 		if spec, ok := tutor.SandboxByID(nextID); ok {
 			ensureSubscribed(spec.DisplayID)
@@ -137,23 +149,28 @@ func RenderSandboxPreview(state *SandboxPreviewState) {
 
 	ui.Column().Style(sandboxShell).Children(func() {
 		ui.Row().Style(sandboxHeaderRow).Children(func() {
-			ui.Text(func() string {
-				spec, ok := tutor.SandboxByID(state.SandboxID.Get())
-				if !ok {
-					return copyFor(state.Lang.Get()).OnbSandboxWindowTitle
+			renderIconTile(iconLayers, tokAccentSoft, tokAccent)
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text(func() string {
+					spec, ok := tutor.SandboxByID(state.SandboxID.Get())
+					if !ok {
+						return copyFor(state.Lang.Get()).OnbSandboxWindowTitle
+					}
+					if state.Lang.Get() == LangEN {
+						return spec.TitleEN
+					}
+					return spec.TitleZH
+				}).Style(stylePageTitle)
+				ui.Text(func() string {
+					return copyFor(state.Lang.Get()).OnbSandboxTargetLegend
+				}).Style(styleMutedCaption)
+			})
+			ui.Dynamic(func() {
+				if txt := strings.TrimSpace(state.PassedText.Get()); txt != "" {
+					renderStatusPill(func() string { return txt }, func() statusTone { return toneOK })
 				}
-				if state.Lang.Get() == LangEN {
-					return spec.TitleEN
-				}
-				return spec.TitleZH
-			}).Style(onbHeading)
-			ui.Spacer()
-			ui.Text(state.PassedText).Style(s.Of(s.FontSize(13), s.TextColor(s.Hex("#34D399"))))
+			})
 		})
-
-		ui.Text(func() string {
-			return copyFor(state.Lang.Get()).OnbSandboxTargetLegend
-		}).Style(settingsHint)
 
 		canvas := ui.Box().Style(sandboxCanvasStyle).Draw(func(p *ui.Painter, r ui.Rect) {
 			_ = version.Get()
@@ -180,15 +197,23 @@ func RenderSandboxPreview(state *SandboxPreviewState) {
 
 		ui.Row().Style(sandboxHeaderRow).Children(func() {
 			ui.Spacer()
-			ui.PrimaryButton(func() string { return copyFor(state.Lang.Get()).OnbRunSandboxBtn }).OnClick(func() {
+			ui.Row().Style(stylePrimaryPillBtn).Label(func() string { return copyFor(state.Lang.Get()).OnbRunSandboxBtn }).OnClick(func() {
 				if state.OnRerun != nil {
 					state.OnRerun(state.SandboxID.Get())
 				}
+			}).Children(func() {
+				ui.Text(func() string { return copyFor(state.Lang.Get()).OnbRunSandboxBtn }).Style(
+					s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true),
+				)
 			})
-			ui.Button(func() string { return copyFor(state.Lang.Get()).Cancel }).OnClick(func() {
+			ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).Cancel }).OnClick(func() {
 				if state.OnClose != nil {
 					state.OnClose()
 				}
+			}).Children(func() {
+				ui.Text(func() string { return copyFor(state.Lang.Get()).Cancel }).Style(
+					s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true),
+				)
 			})
 		})
 	})
@@ -202,17 +227,17 @@ func paintSandboxWorkspace(p *ui.Painter, r ui.Rect, spec tutor.SandboxSpec, lan
 	sy := float64(r.H) / spec.LogicalSize.Height
 
 	// Clean glacier-white mock app frame.
-	p.Fill(r, s.Hex("#F8FBFF"), 12)
-	headerRect := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 34}
-	p.Fill(headerRect, s.Hex("#EFF6FF"), 12)
-	p.Border(r, s.Hex("#BFDBFE"), 1.5, 12)
+	p.Fill(r, s.Hex("#F8FBFF"), 14)
+	headerRect := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 36}
+	p.Fill(headerRect, s.Hex("#EBF2FA"), 14)
+	p.Border(r, s.Hex("#DCE6F2"), 1.5, 14)
 
 	title := spec.TitleZH
 	if lang == LangEN {
 		title = spec.TitleEN
 	}
-	if tl := p.ShapeText(title, s.Of(s.FontSize(13)), r.W-24); tl != nil {
-		p.Text(tl, r.X+14, r.Y+8, s.Hex("#1E3A5F"))
+	if tl := p.ShapeText(title, s.Of(s.FontSize(13), s.FontWeight(s.Semibold)), r.W-28); tl != nil {
+		p.Text(tl, r.X+16, r.Y+9, s.Hex("#0F172A"))
 	}
 
 	// Render each deterministic sandbox target box with crisp readable label.
@@ -229,8 +254,8 @@ func paintSandboxWorkspace(p *ui.Painter, r ui.Rect, spec tutor.SandboxSpec, lan
 		if tr.H < 20 {
 			tr.H = 20
 		}
-		p.Fill(tr, s.Hex("#FFFFFF"), 8)
-		p.Border(tr, s.Hex("#93C5FD"), 1.5, 8)
+		p.Fill(tr, s.Hex("#FFFFFF"), 10)
+		p.Border(tr, s.Hex("#BAE6FD"), 1.5, 10)
 		lbl := tgt.TitleZH
 		if lang == LangEN {
 			lbl = tgt.TitleEN
@@ -241,12 +266,12 @@ func paintSandboxWorkspace(p *ui.Painter, r ui.Rect, spec tutor.SandboxSpec, lan
 		if lbl == "" {
 			lbl = fmt.Sprintf("Target %d", i+1)
 		}
-		if lay := p.ShapeText(lbl, s.Of(s.FontSize(11)), tr.W-10); lay != nil {
-			p.Text(lay, tr.X+6, tr.Y+5, s.Hex("#1E40AF"))
+		if lay := p.ShapeText(lbl, s.Of(s.FontSize(11), s.FontWeight(s.Medium)), tr.W-12); lay != nil {
+			p.Text(lay, tr.X+8, tr.Y+6, s.Hex("#0369A1"))
 		}
 		if tgt.PosterText != "" && tgt.PosterText != lbl && tr.H >= 38 {
-			if sub := p.ShapeText(tgt.PosterText, s.Of(s.FontSize(10)), tr.W-10); sub != nil {
-				p.Text(sub, tr.X+6, tr.Y+22, s.Hex("#475569"))
+			if sub := p.ShapeText(tgt.PosterText, s.Of(s.FontSize(10)), tr.W-12); sub != nil {
+				p.Text(sub, tr.X+8, tr.Y+24, s.Hex("#475569"))
 			}
 		}
 	}

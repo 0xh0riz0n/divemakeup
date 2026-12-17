@@ -106,15 +106,19 @@ func TestLiveBarDoubleConsentModeSwitchAndReplayButton(t *testing.T) {
 	lb.OnConfirmEnableExec = func() { execConfirmed++ }
 	lb.OnDisableExec = func() { execDisabled++ }
 
-	tester := mygoui.NewTester(func() { RenderLiveBar(lb) }, 700, 176)
+	tester := mygoui.NewTester(func() { RenderLiveBar(lb) }, 560, 380)
 	defer tester.Close()
 
-	// Standalone cmd/dive (LauncherConnected == false) MUST hide mode switch, while Replay remains accessible.
+	// Standalone cmd/dive (LauncherConnected == false) MUST hide mode switch, while Replay remains accessible in ••• More menu.
+	if err := tester.Click("More"); err != nil {
+		t.Fatalf("open More menu: %v", err)
+	}
+	tester.Frame()
 	if _, ok := tester.Find("Enable Exec…"); ok {
 		t.Fatalf("standalone cmd/dive must hide execution mode toggle when LauncherConnected is false")
 	}
-	if err := tester.Click("Replay"); err != nil {
-		t.Fatalf("click Replay: %v", err)
+	if err := tester.Click("Task Replay"); err != nil {
+		t.Fatalf("click Task Replay: %v", err)
 	}
 	if replayOpened != 1 {
 		t.Fatalf("expected OnOpenReplay called once, got %d", replayOpened)
@@ -122,6 +126,10 @@ func TestLiveBarDoubleConsentModeSwitchAndReplayButton(t *testing.T) {
 
 	// Connected under dive-launcher: single click on "Enable Exec…" MUST ONLY open consent banner, NEVER confirm!
 	lb.LauncherConnected.Set(true)
+	tester.Frame()
+	if err := tester.Click("More"); err != nil {
+		t.Fatalf("open More menu for exec: %v", err)
+	}
 	tester.Frame()
 	if err := tester.Click("Enable Exec…"); err != nil {
 		t.Fatalf("click Enable Exec…: %v", err)
@@ -140,7 +148,11 @@ func TestLiveBarDoubleConsentModeSwitchAndReplayButton(t *testing.T) {
 		t.Fatalf("cancel must clear consent without enabling exec: pending=%v confirmed=%d", lb.ConsentPending.Get(), execConfirmed)
 	}
 
-	// Second step: Enable Exec… -> Confirm Exec invokes OnConfirmEnableExec exactly once.
+	// Second step: More -> Enable Exec… -> Confirm Exec invokes OnConfirmEnableExec exactly once.
+	if err := tester.Click("More"); err != nil {
+		t.Fatalf("open More menu second time: %v", err)
+	}
+	tester.Frame()
 	if err := tester.Click("Enable Exec…"); err != nil {
 		t.Fatalf("click Enable Exec… second time: %v", err)
 	}
@@ -153,12 +165,16 @@ func TestLiveBarDoubleConsentModeSwitchAndReplayButton(t *testing.T) {
 		t.Fatalf("expected explicit double confirmation to invoke OnConfirmEnableExec once, confirmed=%d pending=%v", execConfirmed, lb.ConsentPending.Get())
 	}
 
-	// Once in ExecMode, clicking "Back to Tutor" calls OnDisableExec.
+	// Once in ExecMode, clicking More -> "Back to Tutor" calls OnDisableExec.
 	lb.SetExecMode(true, "")
 	tester.Frame()
 	if lb.StatusText.Get() != "Controlled Exec" {
 		t.Fatalf("expected Controlled Exec status label, got %q", lb.StatusText.Get())
 	}
+	if err := tester.Click("More"); err != nil {
+		t.Fatalf("open More menu to disable exec: %v", err)
+	}
+	tester.Frame()
 	if err := tester.Click("Back to Tutor"); err != nil {
 		t.Fatalf("click Back to Tutor: %v", err)
 	}

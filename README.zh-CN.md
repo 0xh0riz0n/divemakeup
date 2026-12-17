@@ -121,9 +121,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_gates.sh
 
 # 本地构建可复现桌面安装包
-VERSION=0.2.2 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.2.2 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.2.2 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.2.4 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.2.4 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.2.4 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>
@@ -183,6 +183,8 @@ make visual-offline
 
 Dive Makeup 为 **100% 洁净室（Clean-Room）** Apache-2.0 开源实现，不含任何 AGPL、GPL、未授权或闭源商业代码及素材。
 
+- [Glacier 陶瓷与液态玻璃界面设计规范](docs/DESIGN.md)
+- [产品演进路线图 Roadmap（`v0.2.5` – `v0.4.0`）](docs/ROADMAP.md)
 - [ADR-0001：架构基线](docs/adr/0001-architecture-baseline.md)
 - [ADR-0002：M1 只读隔离边界](docs/adr/0002-m1-readonly-boundaries.md)
 - [ADR-0003：M1.5 受控执行与 SafetyBroker](docs/adr/0003-m15-controlled-execution.md)

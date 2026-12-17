@@ -344,7 +344,7 @@ def main() -> int:
         default="offline",
         help="Expected case profile(s) from manifest: none, offline, offline+live, full, or comma-separated profile names",
     )
-    ap.add_argument("--secret-env-names", default="QWENAI_DIVE_KEY,google_api_key1,cf_api_key1,opencode_key,DIVEMAKEUP_LIVE_QWEN_API_KEY,DIVEMAKEUP_LIVE_GEMINI_API_KEY,DIVEMAKEUP_LIVE_CF_API_KEY,DIVEMAKEUP_LIVE_OPENCODE_KEY")
+    ap.add_argument("--secret-env-names", default="QWENAI_DIVE_KEY,google_api_key1,cf_api_key1,opencode_key,DIVEMAKEUP_LIVE_QWEN_API_KEY,DIVEMAKEUP_LIVE_GEMINI_API_KEY,DIVEMAKEUP_LIVE_CF_API_KEY,DIVEMAKEUP_LIVE_OPENCODE_KEY,DIVECYOU_LIVE_QWEN_API_KEY,DIVECYOU_LIVE_GEMINI_API_KEY")
     args = ap.parse_args()
 
     run_dir = Path(args.run_dir).resolve()
