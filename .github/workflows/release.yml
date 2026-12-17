@@ -1,0 +1,326 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (strict semver X.Y.Z or X.Y.Z-rc.1)"
+        required: true
+        default: "0.2.0"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-gates:
+    name: Verify Security & Cross-Platform Gates
+    runs-on: ubuntu-latest
+    env:
+      TMPDIR: /tmp
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Validate and resolve release version
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            RAW="${INPUT_VERSION#v}"
+          else
+            RAW="${REF_NAME#v}"
+          fi
+          if [[ ! "$RAW" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "FAIL: invalid release version '$RAW'" >&2
+            exit 1
+          fi
+          echo "version=${RAW}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${RAW}" >> "$GITHUB_OUTPUT"
+
+      - name: Run full Dive Makeup security & build gates
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          ./scripts/check_gates.sh
+
+  package-macos:
+    name: Native Tests & Package macOS (${{ matrix.arch }})
+    needs: verify-gates
+    runs-on: macos-15
+    environment: release
+    env:
+      TMPDIR: /tmp
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Run native macOS unit tests (-race) before signing
+        if: ${{ matrix.arch == 'arm64' }}
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+      - name: Import Apple Developer ID signing certificate (if configured)
+        env:
+          P12_B64: ${{ secrets.APPLE_SIGNING_P12_B64 }}
+          P12_PASS: ${{ secrets.APPLE_SIGNING_P12_PASSWORD }}
+          SIGN_ID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          NOTARY_KEY_B64: ${{ secrets.APPLE_NOTARY_KEY_B64 }}
+        run: |
+          if [[ -z "$P12_B64" || -z "$SIGN_ID" ]]; then
+            echo "No Apple Developer ID certificate configured; proceeding with ad-hoc dev bundle."
+            exit 0
+          fi
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          KEYCHAIN_PATH="$RUNNER_TEMP/divemakeup-signing.keychain-db"
+          P12_PATH="$RUNNER_TEMP/divemakeup-cert.p12"
+          printf '%s' "$P12_B64" | base64 --decode > "$P12_PATH"
+          chmod 0600 "$P12_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$P12_PATH" -P "$P12_PASS" -T /usr/bin/codesign -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          rm -f "$P12_PATH"
+          if [[ -n "$NOTARY_KEY_B64" ]]; then
+            NOTARY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            printf '%s' "$NOTARY_KEY_B64" | base64 --decode > "$NOTARY_PATH"
+            chmod 0600 "$NOTARY_PATH"
+            echo "APPLE_NOTARY_KEY_PATH=$NOTARY_PATH" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build, sign, notarize & package macOS bundle
+        env:
+          RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          VERSION="$RELEASE_VERSION" \
+          ARCH="$TARGET_ARCH" \
+          OUT_DIR="dist-release" \
+          ./scripts/package_macos.sh
+
+      - name: Cleanup temporary signing keychain & key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/divemakeup-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/divemakeup-cert.p12" "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: divemakeup-darwin-${{ matrix.arch }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  package-windows:
+    name: Native Tests & Package Windows (${{ matrix.arch }})
+    needs: verify-gates
+    runs-on: windows-latest
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Run native Windows unit tests before packaging
+        if: ${{ matrix.arch == 'amd64' }}
+        shell: pwsh
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./...
+
+      - name: Decode Windows signing certificate (if configured)
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX_B64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PFX_B64)) {
+            Write-Host "No Windows signing PFX configured; producing unsigned MSIX & portable ZIP."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "divemakeup-sign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:PFX_B64))
+          Add-Content -Path $env:GITHUB_ENV -Value "WINDOWS_SIGN_PFX=$pfxPath"
+
+      - name: Build & package Windows Portable ZIP + MSIX
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          ./scripts/package_windows.ps1 `
+            -Version $env:RELEASE_VERSION `
+            -Arch $env:TARGET_ARCH `
+            -OutDir "dist-release" `
+            -GoBin "go" `
+            -RequireMsix
+
+      - name: Cleanup temporary signing PFX
+        if: always()
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "divemakeup-sign.pfx"
+          if (Test-Path $pfxPath) { Remove-Item -Force $pfxPath }
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: divemakeup-windows-${{ matrix.arch }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Linux Preview (${{ matrix.arch }})
+    needs: verify-gates
+    runs-on: ubuntu-latest
+    env:
+      TMPDIR: /tmp
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Install rpmbuild for RPM packaging
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+
+      - name: Build & package Linux Preview (.tar.gz, .deb, .rpm)
+        env:
+          RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          VERSION="$RELEASE_VERSION" \
+          ARCH="$TARGET_ARCH" \
+          OUT_DIR="dist-release" \
+          REQUIRE_DEB=1 \
+          REQUIRE_RPM=1 \
+          ./scripts/package_linux.sh
+          dpkg-deb --info "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-${TARGET_ARCH}-preview.deb"
+          rpm -qpi "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-${TARGET_ARCH}-preview.rpm"
+
+      - name: Verify headless dive-launcher CLI on linux/amd64
+        if: ${{ matrix.arch == 'amd64' }}
+        env:
+          RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
+        run: |
+          mkdir -p /tmp/divemakeup-rel-linux
+          tar -xzf "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-amd64-preview.tar.gz" -C /tmp/divemakeup-rel-linux
+          LAUNCHER="/tmp/divemakeup-rel-linux/DiveMakeup-${RELEASE_VERSION}-linux-amd64-preview/dive-launcher"
+          "$LAUNCHER" --version
+          "$LAUNCHER" --eval
+          "$LAUNCHER" --print-mcp-config
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: divemakeup-linux-${{ matrix.arch }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [verify-gates, package-macos, package-windows, package-linux]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Combine SHA256SUMS and generate release notes
+        working-directory: release-assets
+        env:
+          TAG: ${{ needs.verify-gates.outputs.tag }}
+          VER: ${{ needs.verify-gates.outputs.version }}
+        run: |
+          cat SHA256SUMS-*.txt | sort -u > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          cat SHA256SUMS.txt
+          printf '# Dive Makeup %s\n\n' "$TAG" > ../release-notes.md
+          cat >> ../release-notes.md <<'EOF'
+          Open-source, clean-room, 100% Go + MyGo Native GPU real-time AI Computer Use Companion & Agent Harness (Apache-2.0).
+
+          ## Downloads
+
+          | Platform | Architecture | Packages | Notes |
+          | :--- | :--- | :--- | :--- |
+          | **macOS 14+** | Apple Silicon (`arm64`) / Intel (`amd64`) | `.dmg`, `.app.tar.gz` | Native ScreenCaptureKit, CoreGraphics, AudioCapture, CGEventTap. Ad-hoc signed unless Apple Developer ID secrets are configured. |
+          | **Windows 10/11** | `amd64` / `arm64` | `.msix`, `-portable.zip` | Native DXGI Duplication, `WDA_EXCLUDEFROMCAPTURE=0x11`, SendInput, WH_KEYBOARD_LL/WH_MOUSE_LL. |
+          | **Linux (Preview)** | `amd64` / `arm64` | `-preview.tar.gz`, `.deb`, `.rpm` | Native MyGo GTK4/Vulkan UI, 3 offline sandboxes, Replay, SQLite/VFS, `SO_PEERCRED` IPC, and MCP stdio server. Native Linux PipeWire/X11 screen capture and input execution fail closed until M4. |
+
+          ## Checksum Verification
+
+          ```bash
+          sha256sum -c SHA256SUMS.txt --ignore-missing
+          ```
+          EOF
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify-gates.outputs.tag }}
+        run: |
+          gh release create "$TAG" release-assets/* \
+            --verify-tag \
+            --title "Dive Makeup ${TAG}" \
+            --notes-file release-notes.md

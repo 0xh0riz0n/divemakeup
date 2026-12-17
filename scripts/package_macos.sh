@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+VERSION="${VERSION:-0.2.0}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+  echo "FAIL: VERSION '$VERSION' must match semver X.Y.Z[-prerelease]" >&2
+  exit 1
+fi
+# Apple CFBundleShortVersionString requires strict 3-part numeric X.Y.Z (Codex 7.2 P2).
+SHORT_VERSION="${VERSION%%-*}"
+BUILD_NUMBER="${BUILD_NUMBER:-$SHORT_VERSION}"
+if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+  echo "FAIL: BUILD_NUMBER '$BUILD_NUMBER' must be numeric dot-separated" >&2
+  exit 1
+fi
+
+ARCH="${ARCH:-${1:-$(uname -m)}}"
+case "$ARCH" in
+  arm64|aarch64) ARCH="arm64" ;;
+  amd64|x86_64)  ARCH="amd64" ;;
+  *)
+    echo "FAIL: unsupported macOS ARCH '$ARCH' (expected arm64 or amd64)" >&2
+    exit 1
+    ;;
+esac
+
+if [[ -n "${GO_BIN:-}" ]]; then
+  GO="$GO_BIN"
+elif [[ -x "${HOME}/.local/go1.27.5/bin/go" ]]; then
+  GO="${HOME}/.local/go1.27.5/bin/go"
+else
+  GO="$(command -v go)"
+fi
+if ! command -v "$GO" >/dev/null 2>&1; then
+  echo "FAIL: Go binary not found" >&2
+  exit 1
+fi
+
+export GOTOOLCHAIN=local
+OUT_DIR="${OUT_DIR:-dist}"
+mkdir -p "$OUT_DIR"
+OUT_ABS="$(cd "$OUT_DIR" && pwd)"
+
+SIGNING_ID="${APPLE_SIGNING_IDENTITY:-}"
+REQUIRE_SIGNING="${REQUIRE_SIGNING:-0}"
+REQUIRE_NOTARIZATION="${REQUIRE_NOTARIZATION:-0}"
+IS_DARWIN=0
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  IS_DARWIN=1
+fi
+
+if [[ "$REQUIRE_SIGNING" == "1" ]]; then
+  if [[ "$IS_DARWIN" -ne 1 || -z "$SIGNING_ID" ]]; then
+    echo "FAIL: REQUIRE_SIGNING=1 requires running on Darwin with APPLE_SIGNING_IDENTITY set" >&2
+    exit 1
+  fi
+fi
+
+# Artifact suffix strictly reflects ACTUAL signing state performed on Darwin (Codex 7.2 P1).
+SIGNED_DEV_ID=0
+SUFFIX="-dev-adhoc"
+if [[ "$IS_DARWIN" -eq 1 && -n "$SIGNING_ID" ]]; then
+  SIGNED_DEV_ID=1
+  SUFFIX=""
+elif [[ "$IS_DARWIN" -ne 1 ]]; then
+  SUFFIX="-unsigned-cross"
+fi
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$WORK_DIR"' EXIT
+
+APP_DIR="${WORK_DIR}/DiveMakeup.app"
+MACOS_DIR="${APP_DIR}/Contents/MacOS"
+RES_DIR="${APP_DIR}/Contents/Resources"
+mkdir -p "$MACOS_DIR" "$RES_DIR"
+
+echo "=== Packaging Dive Makeup ${VERSION} (CFBundleShortVersionString=${SHORT_VERSION}) for darwin/${ARCH} ==="
+
+if [[ ! -f packaging/assets/AppIcon.icns ]]; then
+  "$GO" run ./scripts/gen_icons.go
+fi
+cp packaging/assets/AppIcon.icns "${RES_DIR}/AppIcon.icns"
+if [[ -f LICENSE ]]; then cp LICENSE "${RES_DIR}/LICENSE"; fi
+if [[ -f THIRD_PARTY_NOTICES.md ]]; then cp THIRD_PARTY_NOTICES.md "${RES_DIR}/THIRD_PARTY_NOTICES.md"; fi
+
+sed \
+  -e "s|__VERSION__|${SHORT_VERSION}|g" \
+  -e "s|__BUILD_NUMBER__|${BUILD_NUMBER}|g" \
+  packaging/macos/Info.plist.tmpl > "${APP_DIR}/Contents/Info.plist"
+
+LDFLAGS="-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION}"
+ALL_CMDS=(
+  dive
+  dive-broker
+  dive-approval
+  dive-supervisor
+  dive-runtime
+  dive-mcp
+  dive-launcher
+)
+
+for bin in "${ALL_CMDS[@]}"; do
+  echo "  -> building ./cmd/${bin} (darwin/${ARCH})"
+  CGO_ENABLED=0 GOOS=darwin GOARCH="$ARCH" "$GO" build \
+    -trimpath \
+    -ldflags="$LDFLAGS" \
+    -o "${MACOS_DIR}/${bin}" \
+    "./cmd/${bin}"
+  chmod 0755 "${MACOS_DIR}/${bin}"
+done
+
+NOTARIZED=0
+# Strict bottom-up codesign on macOS (NEVER codesign --deep!) with per-binary least-privilege entitlements (Codex 7.2).
+if [[ "$IS_DARWIN" -eq 1 ]]; then
+  ENT_DIVE="${ROOT_DIR}/packaging/macos/entitlements.plist"
+  ENT_BASE="${ROOT_DIR}/packaging/macos/entitlements-base.plist"
+  NON_AUDIO_TARGETS=(
+    "${MACOS_DIR}/dive-broker"
+    "${MACOS_DIR}/dive-approval"
+    "${MACOS_DIR}/dive-supervisor"
+    "${MACOS_DIR}/dive-runtime"
+    "${MACOS_DIR}/dive-mcp"
+    "${MACOS_DIR}/dive-launcher"
+  )
+
+  if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
+    echo "  -> Developer ID bottom-up signing (Hardened Runtime + least-privilege entitlements)"
+    codesign --force --options runtime --timestamp \
+      --entitlements "$ENT_DIVE" \
+      --sign "$SIGNING_ID" \
+      "${MACOS_DIR}/dive"
+    for target in "${NON_AUDIO_TARGETS[@]}"; do
+      codesign --force --options runtime --timestamp \
+        --entitlements "$ENT_BASE" \
+        --sign "$SIGNING_ID" \
+        "$target"
+    done
+    codesign --force --options runtime --timestamp \
+      --entitlements "$ENT_BASE" \
+      --sign "$SIGNING_ID" \
+      "$APP_DIR"
+  else
+    echo "  -> Ad-hoc bottom-up signing (development build; set APPLE_SIGNING_IDENTITY for release)"
+    codesign --force --sign - "${MACOS_DIR}/dive"
+    for target in "${NON_AUDIO_TARGETS[@]}"; do
+      codesign --force --sign - "$target"
+    done
+    codesign --force --sign - "$APP_DIR"
+  fi
+
+  echo "  -> Verifying strict bottom-up code signatures"
+  codesign --verify --strict --verbose=2 "${MACOS_DIR}/dive"
+  for target in "${NON_AUDIO_TARGETS[@]}"; do
+    codesign --verify --strict --verbose=2 "$target"
+  done
+  codesign --verify --strict --verbose=2 "$APP_DIR"
+
+  # Notarize & staple DiveMakeup.app BEFORE creating .app.tar.gz so standalone tarballs carry stapled tickets (Codex 7.2 P1).
+  if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
+    HAS_NOTARY_KEY=0
+    HAS_NOTARY_PROFILE=0
+    if [[ -n "${APPLE_NOTARY_KEY_PATH:-}" && -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
+      HAS_NOTARY_KEY=1
+    elif [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
+      HAS_NOTARY_PROFILE=1
+    fi
+
+    if [[ "$HAS_NOTARY_KEY" -eq 1 || "$HAS_NOTARY_PROFILE" -eq 1 ]]; then
+      APP_ZIP="${WORK_DIR}/DiveMakeup-app-notary.zip"
+      ditto -c -k --keepParent "$APP_DIR" "$APP_ZIP"
+      echo "  -> Submitting DiveMakeup.app for Apple notarization"
+      if [[ "$HAS_NOTARY_KEY" -eq 1 ]]; then
+        xcrun notarytool submit "$APP_ZIP" \
+          --key "$APPLE_NOTARY_KEY_PATH" \
+          --key-id "$APPLE_NOTARY_KEY_ID" \
+          --issuer "$APPLE_NOTARY_ISSUER_ID" \
+          --wait
+      else
+        xcrun notarytool submit "$APP_ZIP" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
+      fi
+      xcrun stapler staple "$APP_DIR"
+      xcrun stapler validate "$APP_DIR"
+      NOTARIZED=1
+    elif [[ "$REQUIRE_NOTARIZATION" == "1" ]]; then
+      echo "FAIL: REQUIRE_NOTARIZATION=1 but Apple notarization credentials are missing" >&2
+      exit 1
+    fi
+  fi
+fi
+
+if [[ "$REQUIRE_NOTARIZATION" == "1" && "$NOTARIZED" -ne 1 ]]; then
+  echo "FAIL: REQUIRE_NOTARIZATION=1 not satisfied" >&2
+  exit 1
+fi
+
+TAR_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${SUFFIX}.app.tar.gz"
+tar -C "$WORK_DIR" -czf "${OUT_ABS}/${TAR_NAME}" "DiveMakeup.app"
+echo "  -> Wrote ${OUT_ABS}/${TAR_NAME}"
+
+ARTIFACTS=("$TAR_NAME")
+
+if [[ "$IS_DARWIN" -eq 1 ]] && command -v hdiutil >/dev/null 2>&1; then
+  DMG_STAGE="${WORK_DIR}/dmg-stage"
+  mkdir -p "$DMG_STAGE"
+  cp -R "$APP_DIR" "${DMG_STAGE}/DiveMakeup.app"
+  ln -s /Applications "${DMG_STAGE}/Applications"
+
+  DMG_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${SUFFIX}.dmg"
+  DMG_PATH="${OUT_ABS}/${DMG_NAME}"
+  rm -f "$DMG_PATH"
+  hdiutil create \
+    -volname "Dive Makeup" \
+    -srcfolder "$DMG_STAGE" \
+    -ov \
+    -format UDZO \
+    "$DMG_PATH"
+
+  if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
+    codesign --force --timestamp --sign "$SIGNING_ID" "$DMG_PATH"
+    codesign --verify --strict --verbose=2 "$DMG_PATH"
+    if [[ "$NOTARIZED" -eq 1 ]]; then
+      echo "  -> Submitting DMG for Apple notarization"
+      if [[ -n "${APPLE_NOTARY_KEY_PATH:-}" && -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
+        xcrun notarytool submit "$DMG_PATH" \
+          --key "$APPLE_NOTARY_KEY_PATH" \
+          --key-id "$APPLE_NOTARY_KEY_ID" \
+          --issuer "$APPLE_NOTARY_ISSUER_ID" \
+          --wait
+      else
+        xcrun notarytool submit "$DMG_PATH" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
+      fi
+      xcrun stapler staple "$DMG_PATH"
+      xcrun stapler validate "$DMG_PATH"
+    fi
+  fi
+  echo "  -> Wrote ${DMG_PATH}"
+  ARTIFACTS+=("$DMG_NAME")
+fi
+
+# Emit SHA256SUMS strictly AFTER signing, notarization, and stapling finish.
+SUM_FILE="${OUT_ABS}/SHA256SUMS-darwin-${ARCH}.txt"
+: > "$SUM_FILE"
+(
+  cd "$OUT_ABS"
+  for art in "${ARTIFACTS[@]}"; do
+    if command -v shasum >/dev/null 2>&1; then
+      LC_ALL=C shasum -a 256 "$art" >> "SHA256SUMS-darwin-${ARCH}.txt"
+    else
+      sha256sum "$art" >> "SHA256SUMS-darwin-${ARCH}.txt"
+    fi
+  done
+)
+echo "  -> Wrote ${SUM_FILE}"
+cat "$SUM_FILE"

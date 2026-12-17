@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates-linux:
+    name: Gates, AST Isolation, 4-Target Cross-Build & Linux Packaging
+    runs-on: ubuntu-latest
+    env:
+      TMPDIR: /tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Run full Dive Makeup security & build gates
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          ./scripts/check_gates.sh
+
+      - name: Cross-package Windows portable ZIP smoke check
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          VERSION="0.2.0-ci" ARCH="amd64" OUT_DIR="dist-ci" ./scripts/package_windows.sh
+          test -f dist-ci/DiveMakeup-0.2.0-ci-windows-amd64-portable.zip
+          test -f dist-ci/SHA256SUMS-windows-amd64.txt
+
+      - name: Install rpmbuild for Linux package verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+
+      - name: Package Linux Preview (.tar.gz, .deb, .rpm) and verify CLI
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          VERSION="0.2.0-ci" ARCH="amd64" OUT_DIR="dist-linux" REQUIRE_DEB=1 REQUIRE_RPM=1 ./scripts/package_linux.sh
+          test -f dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.tar.gz
+          test -f dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.deb
+          test -f dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.rpm
+          test -f dist-linux/SHA256SUMS-linux-amd64.txt
+          dpkg-deb --info dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.deb
+          rpm -qpi dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.rpm
+          mkdir -p /tmp/divemakeup-ci-linux
+          tar -xzf dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.tar.gz -C /tmp/divemakeup-ci-linux
+          LAUNCHER="/tmp/divemakeup-ci-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview/dive-launcher"
+          "$LAUNCHER" --version
+          "$LAUNCHER" --eval
+          "$LAUNCHER" --print-mcp-config
+
+  native-macos:
+    name: Native macOS Tests & Ad-Hoc App/DMG Packaging
+    runs-on: macos-15
+    env:
+      TMPDIR: /tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Run native macOS unit tests (-race)
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+      - name: Package ad-hoc signed DiveMakeup.app & DMG and verify signatures
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          VERSION="0.2.0-ci" ARCH="arm64" OUT_DIR="dist-macos" ./scripts/package_macos.sh
+          test -f dist-macos/DiveMakeup-0.2.0-ci-darwin-arm64-dev-adhoc.dmg
+          test -f dist-macos/SHA256SUMS-darwin-arm64.txt
+
+      - name: Verify headless dive-launcher CLI inside packaged bundle
+        run: |
+          mkdir -p /tmp/divemakeup-ci-app
+          tar -xzf dist-macos/DiveMakeup-0.2.0-ci-darwin-arm64-dev-adhoc.app.tar.gz -C /tmp/divemakeup-ci-app
+          LAUNCHER="/tmp/divemakeup-ci-app/DiveMakeup.app/Contents/MacOS/dive-launcher"
+          "$LAUNCHER" --version
+          "$LAUNCHER" --eval
+          "$LAUNCHER" --print-mcp-config
+
+  native-windows:
+    name: Native Windows Tests & Portable/MSIX Packaging
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Run native Windows unit tests (CGO_ENABLED=0)
+        shell: pwsh
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./...
+
+      - name: Package Windows Portable ZIP & MSIX (unsigned CI)
+        shell: pwsh
+        run: |
+          ./scripts/package_windows.ps1 -Version "0.2.0-ci" -Arch "amd64" -OutDir "dist-win" -GoBin "go" -RequireMsix
+          if (-not (Test-Path "dist-win/DiveMakeup-0.2.0-ci-windows-amd64-portable.zip")) { exit 1 }
+          if (-not (Test-Path "dist-win/DiveMakeup-0.2.0-ci-windows-amd64-unsigned.msix")) { exit 1 }
+          if (-not (Test-Path "dist-win/SHA256SUMS-windows-amd64.txt")) { exit 1 }
+
+      - name: Verify headless dive-launcher.exe CLI inside portable ZIP
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "dist-win/DiveMakeup-0.2.0-ci-windows-amd64-portable.zip" -DestinationPath "dist-win/unzipped" -Force
+          $Launcher = "dist-win/unzipped/DiveMakeup-0.2.0-ci-windows-amd64/dive-launcher.exe"
+          $ver = (& $Launcher --version | Out-String).Trim()
+          Write-Host "Version: $ver"
+          if (-not $ver.Contains("0.2.0-ci")) { exit 1 }
+          $ev = (& $Launcher --eval | Out-String)
+          Write-Host $ev
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $mcp = (& $Launcher --print-mcp-config | Out-String)
+          Write-Host $mcp
+          if (-not $mcp.Contains("--mcp-stdio")) { exit 1 }

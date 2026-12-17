@@ -1,0 +1,29 @@
+# Binaries & build artifacts
+/bin/
+/dist/
+*.exe
+*.app/
+*.dmg
+*.msix
+*.test
+*.out
+coverage.txt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local-only engineering notes, plans, and review archives (never committed)
+docs-local/
+
+# Local secrets & runtime state
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.sqlite
+*.sqlite-*

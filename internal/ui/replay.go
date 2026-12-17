@@ -1,0 +1,258 @@
+package ui
+
+import (
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/web-casa/divemakeup/internal/dsl"
+)
+
+// ReplayStep represents a single sanitized historical task step for native GPU Replay scrubbing.
+// By design, internal/ui never imports internal/store or internal/broker (ADR-0002 M1 allowlist).
+type ReplayStep struct {
+	Seq         int
+	ActionID    string
+	ActionKind  string
+	Summary     string
+	Outcome     string
+	Verified    bool
+	LatencyMS   float64
+	Annotations []dsl.AnnotationCommand
+}
+
+// ReplayStore is a pure lock-protected Go timeline backing the native Replay window.
+type ReplayStore struct {
+	mu     sync.RWMutex
+	taskID string
+	title  string
+	steps  []ReplayStep
+	index  int
+}
+
+// NewReplayStore creates an empty ReplayStore.
+func NewReplayStore() *ReplayStore {
+	return &ReplayStore{}
+}
+
+// Load replaces the active replay timeline and resets the playhead to step 0.
+func (r *ReplayStore) Load(taskID, title string, steps []ReplayStep) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.taskID = taskID
+	r.title = title
+	r.steps = make([]ReplayStep, len(steps))
+	for i, st := range steps {
+		st.Annotations = slices.Clone(st.Annotations)
+		r.steps[i] = st
+	}
+	r.index = 0
+}
+
+// Count returns the total number of loaded replay steps.
+func (r *ReplayStore) Count() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.steps)
+}
+
+// Current returns the currently selected step (if any), its 0-based index, and total step count.
+func (r *ReplayStore) Current() (ReplayStep, int, int, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if len(r.steps) == 0 || r.index < 0 || r.index >= len(r.steps) {
+		return ReplayStep{}, 0, len(r.steps), false
+	}
+	st := r.steps[r.index]
+	st.Annotations = slices.Clone(st.Annotations)
+	return st, r.index, len(r.steps), true
+}
+
+// Next advances the playhead by one step (clamped at len-1).
+func (r *ReplayStore) Next() (ReplayStep, int, int, bool) {
+	r.mu.Lock()
+	if len(r.steps) > 0 && r.index < len(r.steps)-1 {
+		r.index++
+	}
+	r.mu.Unlock()
+	return r.Current()
+}
+
+// Prev moves the playhead back by one step (clamped at 0).
+func (r *ReplayStore) Prev() (ReplayStep, int, int, bool) {
+	r.mu.Lock()
+	if r.index > 0 {
+		r.index--
+	}
+	r.mu.Unlock()
+	return r.Current()
+}
+
+// Reset jumps back to step 0.
+func (r *ReplayStore) Reset() (ReplayStep, int, int, bool) {
+	r.mu.Lock()
+	r.index = 0
+	r.mu.Unlock()
+	return r.Current()
+}
+
+// ReplayUIState holds reactive MyGo Signals for the 100% Native GPU Replay timeline window.
+// All Signal writes MUST occur on the Replay window UI thread via ui.Context.Post (AGENTS.md §3.4).
+type ReplayUIState struct {
+	Lang            *ui.Signal[Language]
+	TaskHeader      *ui.Signal[string]
+	StepCounter     *ui.Signal[string]
+	StepDetail      *ui.Signal[string]
+	ExclusionBanner *ui.Signal[string]
+
+	Store                *ReplayStore
+	ExclusionVerifier    func() bool
+	OnSuspendSharing     func(reason string) bool // Returns true ONLY when screen sharing is confirmed suspended.
+	OnProjectAnnotations func(cmds []dsl.AnnotationCommand)
+	OnClearOverlay       func()
+	OnClose              func()
+	OnContext            func(ctx *ui.Context)
+}
+
+// NewReplayUIState initializes reactive signals for the Native GPU Replay timeline.
+func NewReplayUIState(langSig *ui.Signal[Language], store *ReplayStore) *ReplayUIState {
+	if langSig == nil {
+		langSig = ui.NewSignal(LangZH)
+	}
+	if store == nil {
+		store = NewReplayStore()
+	}
+	return &ReplayUIState{
+		Lang:            langSig,
+		TaskHeader:      ui.NewSignal("Dive Makeup Replay"),
+		StepCounter:     ui.NewSignal("0 / 0"),
+		StepDetail:      ui.NewSignal("No steps loaded"),
+		ExclusionBanner: ui.NewSignal(""),
+		Store:           store,
+	}
+}
+
+// EnforceCaptureExclusion verifies capture-side self-exclusion before revealing Replay content
+// (AGENTS.md §2.4 & Codex P1-5 / P2-5: NEVER rely solely on SetContentProtection(true) on macOS).
+// Returns true ONLY when capture exclusion is verified OR OnSuspendSharing explicitly confirms
+// screen sharing has been suspended fail-closed.
+func (st *ReplayUIState) EnforceCaptureExclusion() bool {
+	if st.ExclusionVerifier != nil && st.ExclusionVerifier() {
+		st.ExclusionBanner.Set("")
+		return true
+	}
+	const reason = "replay capture-side exclusion unverified; screen sharing suspended fail-closed"
+	st.ExclusionBanner.Set("Capture exclusion unverified — screen sharing paused")
+	if st.OnSuspendSharing != nil && st.OnSuspendSharing(reason) {
+		return true
+	}
+	return false
+}
+
+// RefreshFromStore updates UI signals on the Replay UI thread and projects the current step's
+// read-only annotations onto the OverlayManager ONLY when capture exclusion or sharing suspension
+// is confirmed (fail-closed; Codex P2-5 & P1-25). Returns true ONLY when Replay is safe to display.
+func (st *ReplayUIState) RefreshFromStore() bool {
+	if !st.EnforceCaptureExclusion() {
+		st.TaskHeader.Set("Dive Makeup Replay (Hidden)")
+		st.StepCounter.Set("0 / 0")
+		st.StepDetail.Set("Replay hidden: capture exclusion unverified and sharing suspension unconfirmed")
+		if st.OnClearOverlay != nil {
+			st.OnClearOverlay()
+		}
+		return false
+	}
+	step, idx, total, ok := st.Store.Current()
+	if !ok {
+		st.StepCounter.Set("0 / 0")
+		st.StepDetail.Set("No steps loaded")
+		if st.OnClearOverlay != nil {
+			st.OnClearOverlay()
+		}
+		return true
+	}
+	st.StepCounter.Set(fmt.Sprintf("Step %d / %d", idx+1, total))
+	verStr := "unverified"
+	if step.Verified {
+		verStr = "verified"
+	}
+	st.StepDetail.Set(fmt.Sprintf("#%d [%s] %s — outcome=%s (%s, %.1f ms)",
+		step.Seq, step.ActionKind, step.Summary, step.Outcome, verStr, step.LatencyMS))
+	if st.OnProjectAnnotations != nil {
+		st.OnProjectAnnotations(step.Annotations)
+	}
+	return true
+}
+
+// ReplayWindowOptions builds options for the 100% Native GPU Replay timeline window (zero WebView).
+// Caller MUST also call win.SetContentProtection(true) AND pair with capture-side exclusion verification (Codex P1-5).
+func ReplayWindowOptions(state *ReplayUIState) mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title:       "Dive Makeup Replay",
+		Width:       560,
+		Height:      260,
+		Hidden:      true,
+		AlwaysOnTop: true,
+		Content:     ui.View(func() { RenderReplay(state) }),
+	}
+}
+
+// NewReplayWindow creates the Native GPU Replay window and applies SetContentProtection(true)
+// as defense-in-depth alongside capture-side exclusion verification in EnforceCaptureExclusion.
+func NewReplayWindow(state *ReplayUIState) *mygo.Window {
+	win := mygo.NewWindow(ReplayWindowOptions(state))
+	win.SetContentProtection(true)
+	return win
+}
+
+var (
+	replayBox    = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10), s.Background(s.Hex("#141720")))
+	replayHeader = s.Of(s.TextColor(s.Hex("#F3F6FF")), s.FontSize(15))
+	replayDetail = s.Of(s.TextColor(s.Hex("#C9D2E3")), s.FontSize(13))
+	replayWarn   = s.Of(s.TextColor(s.Hex("#F59E0B")), s.FontSize(12))
+	replayRow    = s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))
+)
+
+// RenderReplay renders the 100% Native MyGo Signals Replay timeline panel.
+func RenderReplay(state *ReplayUIState) {
+	if state.OnContext != nil {
+		state.OnContext(ui.Current())
+	}
+	ui.Column().Style(replayBox).Children(func() {
+		ui.Row().Style(replayRow).Children(func() {
+			ui.Text(state.TaskHeader).Style(replayHeader)
+			ui.Spacer()
+			ui.Text(state.StepCounter).Style(replayHeader)
+		})
+		ui.Text(state.StepDetail).Style(replayDetail)
+		ui.Text(state.ExclusionBanner).Style(replayWarn)
+		ui.Spacer()
+		ui.Row().Style(replayRow).Children(func() {
+			ui.Button("Prev").OnClick(func() {
+				state.Store.Prev()
+				state.RefreshFromStore()
+			})
+			ui.Button("Next").OnClick(func() {
+				state.Store.Next()
+				state.RefreshFromStore()
+			})
+			ui.Button("Reset").OnClick(func() {
+				state.Store.Reset()
+				state.RefreshFromStore()
+			})
+			ui.Spacer()
+			ui.Button("Close").OnClick(func() {
+				if state.OnClearOverlay != nil {
+					state.OnClearOverlay()
+				}
+				if state.OnClose != nil {
+					state.OnClose()
+				}
+			})
+		})
+	})
+}
