@@ -180,26 +180,32 @@ func (s *StructuredDecisionEngine) Decide(ctx context.Context, obs *domain.Obser
 		return nil, err
 	}
 
-	keyBytes, err := s.secret()
-	if err != nil {
-		return nil, fmt.Errorf("decision: load structured decider key: %w", err)
+	var trimmed []byte
+	if s.secret != nil {
+		keyBytes, err := s.secret()
+		if err != nil {
+			if !isLoopbackURL(s.endpoint) {
+				return nil, fmt.Errorf("decision: load structured decider key: %w", err)
+			}
+		} else {
+			defer zeroBytes(keyBytes)
+			trimmed = bytes.TrimSpace(keyBytes)
+		}
 	}
-	trimmed := bytes.TrimSpace(keyBytes)
-	if len(trimmed) == 0 {
-		zeroBytes(keyBytes)
+	if len(trimmed) == 0 && !isLoopbackURL(s.endpoint) {
 		return nil, errors.New("decision: empty structured decider API key")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(reqBody))
 	if err != nil {
-		zeroBytes(keyBytes)
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+string(trimmed))
+	if len(trimmed) > 0 {
+		req.Header.Set("Authorization", "Bearer "+string(trimmed))
+	}
 	if s.sessionID != "" {
 		req.Header.Set("x-opencode-session", s.sessionID)
 	}
-	zeroBytes(keyBytes)
 
 	start := time.Now()
 	resp, err := s.client.Do(req)

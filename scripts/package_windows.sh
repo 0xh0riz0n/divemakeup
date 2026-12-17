@@ -92,8 +92,8 @@ if [[ -f LICENSE ]]; then cp LICENSE "${STAGE_DIR}/LICENSE"; fi
 if [[ -f THIRD_PARTY_NOTICES.md ]]; then cp THIRD_PARTY_NOTICES.md "${STAGE_DIR}/THIRD_PARTY_NOTICES.md"; fi
 if [[ -f README.md ]]; then cp README.md "${STAGE_DIR}/README.md"; fi
 
-GUI_LDFLAGS="-s -w -H=windowsgui -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION}"
-CLI_LDFLAGS="-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION}"
+GUI_LDFLAGS="-s -w -H=windowsgui -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION} -X github.com/web-casa/divemakeup/internal/ui.AppVersion=${VERSION}"
+CLI_LDFLAGS="-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION} -X github.com/web-casa/divemakeup/internal/ui.AppVersion=${VERSION}"
 
 for bin in dive dive-approval dive-launcher; do
   echo "  -> building ./cmd/${bin} (windows/${ARCH}, windowsgui)"

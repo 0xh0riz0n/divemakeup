@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ const (
 	maxDisplayIDLen      = 128
 	maxWorkspaceIDLen    = 128
 	maxModelNameLen      = 128
+	maxCustomURLLen      = 512
 	defaultTogglePTTSecs = 45
 )
 
@@ -70,6 +72,35 @@ const (
 	ProviderMock   ProviderID = "mock"
 	ProviderQwen   ProviderID = "qwen"
 	ProviderGemini ProviderID = "gemini"
+	ProviderOpenAI ProviderID = "openai"
+	ProviderCustom ProviderID = "custom"
+)
+
+// CustomProtocol selects the HTTP wire protocol for user-defined multimodal models.
+type CustomProtocol string
+
+const (
+	CustomProtocolOpenAI    CustomProtocol = "openai_compat"
+	CustomProtocolAnthropic CustomProtocol = "anthropic_compat"
+)
+
+// DecisionStrategy selects how Dive Makeup coordinates L0 local rules with L1 fast decision models.
+type DecisionStrategy string
+
+const (
+	DecisionStrategyLocalOnly  DecisionStrategy = "local_only"
+	DecisionStrategyLocalFirst DecisionStrategy = "local_first"
+	DecisionStrategyHybrid     DecisionStrategy = "hybrid"
+)
+
+// DecisionBackend selects the L1 fast semantic decision provider.
+type DecisionBackend string
+
+const (
+	DecisionBackendLocal      DecisionBackend = "local"
+	DecisionBackendGemini     DecisionBackend = "gemini"
+	DecisionBackendClef       DecisionBackend = "clef"
+	DecisionBackendStructured DecisionBackend = "structured"
 )
 
 // QwenRegion selects an official verified Alibaba Cloud DashScope realtime endpoint.
@@ -98,8 +129,22 @@ const (
 	GeminiLivePath     = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 	EndpointGeminiLive = "wss://generativelanguage.googleapis.com" + GeminiLivePath
 
-	DefaultQwenModel   = "qwen3.8-omni-flash-realtime"
-	DefaultGeminiModel = "gemini-4-live"
+	OpenAIRealtimePath     = "/v1/realtime"
+	EndpointOpenAIRealtime = "wss://api.openai.com" + OpenAIRealtimePath
+
+	DefaultQwenModel               = "qwen3.8-omni-flash-realtime"
+	DefaultGeminiModel             = "gemini-4-live"
+	DefaultOpenAIModel             = "gpt-realtime"
+	DefaultCustomProtocol          = CustomProtocolOpenAI
+	DefaultCustomBaseURL           = "https://api.openai.com/v1"
+	DefaultCustomModel             = "gpt-5.4"
+	DefaultDecisionGeminiModel     = "gemini-decision-2"
+	DefaultDecisionClefModel       = "@cf/cloudflare/clef-flash"
+	DefaultDecisionStructuredURL   = "https://api.deepseek.com/v1"
+	DefaultDecisionStructuredModel = "deepseek-chat"
+	DefaultPlannerProtocol         = CustomProtocolOpenAI
+	DefaultPlannerBaseURL          = "https://api.deepseek.com/v1"
+	DefaultPlannerModel            = "deepseek-chat"
 )
 
 // ShareConfig controls display sharing defaults. Zero-value ShareMode fails closed.
@@ -155,19 +200,46 @@ type UIConfig struct {
 	PendingTCCRestart   bool   `json:"pending_tcc_restart"`
 }
 
-// ProviderConfig selects the cloud or offline mock provider without ever storing raw API keys.
+// ProviderConfig selects the cloud, custom, or local sandbox simulator backend without ever storing raw API keys.
 type ProviderConfig struct {
-	Active      ProviderID `json:"active"`
-	QwenRegion  QwenRegion `json:"qwen_region"`
-	QwenModel   string     `json:"qwen_model"`
-	WorkspaceID string     `json:"workspace_id,omitempty"`
-	GeminiModel string     `json:"gemini_model"`
+	Active         ProviderID     `json:"active"`
+	QwenRegion     QwenRegion     `json:"qwen_region"`
+	QwenModel      string         `json:"qwen_model"`
+	WorkspaceID    string         `json:"workspace_id,omitempty"`
+	GeminiModel    string         `json:"gemini_model"`
+	OpenAIModel    string         `json:"openai_model,omitempty"`
+	CustomProtocol CustomProtocol `json:"custom_protocol,omitempty"`
+	CustomBaseURL  string         `json:"custom_base_url,omitempty"`
+	CustomModel    string         `json:"custom_model,omitempty"`
+}
+
+// DecisionConfig configures the optional L1 fast decision model layer (Gemini Decision 2,
+// Cloudflare Workers AI Clef, or OpenAI-compatible fast structured models such as DeepSeek/Nemotron).
+type DecisionConfig struct {
+	Strategy        DecisionStrategy `json:"strategy,omitempty"`
+	Backend         DecisionBackend  `json:"backend,omitempty"`
+	GeminiModel     string           `json:"gemini_model,omitempty"`
+	ClefAccountID   string           `json:"clef_account_id,omitempty"`
+	ClefModel       string           `json:"clef_model,omitempty"`
+	StructuredURL   string           `json:"structured_base_url,omitempty"`
+	StructuredModel string           `json:"structured_model,omitempty"`
+}
+
+// PlannerConfig configures an independent general-purpose reasoning/planning LLM (L3 Planner,
+// e.g. DeepSeek, Claude, GPT, OpenRouter, or local Ollama) for complex multi-step tasks and controlled execution.
+type PlannerConfig struct {
+	Enabled  bool           `json:"enabled,omitempty"`
+	Protocol CustomProtocol `json:"protocol,omitempty"`
+	BaseURL  string         `json:"base_url,omitempty"`
+	Model    string         `json:"model,omitempty"`
 }
 
 // Config is the persisted, secret-free Dive Makeup application configuration (Schema v1).
 type Config struct {
 	SchemaVersion int            `json:"schema_version"`
 	Provider      ProviderConfig `json:"provider"`
+	Decision      DecisionConfig `json:"decision,omitempty"`
+	Planner       PlannerConfig  `json:"planner,omitempty"`
 	Share         ShareConfig    `json:"share"`
 	Audio         AudioConfig    `json:"audio"`
 	Privacy       PrivacyConfig  `json:"privacy"`
@@ -182,10 +254,28 @@ func DefaultConfig() Config {
 	return Config{
 		SchemaVersion: CurrentSchemaVersion,
 		Provider: ProviderConfig{
-			Active:      ProviderMock,
-			QwenRegion:  QwenRegionCN,
-			QwenModel:   DefaultQwenModel,
-			GeminiModel: DefaultGeminiModel,
+			Active:         ProviderMock,
+			QwenRegion:     QwenRegionCN,
+			QwenModel:      DefaultQwenModel,
+			GeminiModel:    DefaultGeminiModel,
+			OpenAIModel:    DefaultOpenAIModel,
+			CustomProtocol: DefaultCustomProtocol,
+			CustomBaseURL:  DefaultCustomBaseURL,
+			CustomModel:    DefaultCustomModel,
+		},
+		Decision: DecisionConfig{
+			Strategy:        DecisionStrategyLocalFirst,
+			Backend:         DecisionBackendLocal,
+			GeminiModel:     DefaultDecisionGeminiModel,
+			ClefModel:       DefaultDecisionClefModel,
+			StructuredURL:   DefaultDecisionStructuredURL,
+			StructuredModel: DefaultDecisionStructuredModel,
+		},
+		Planner: PlannerConfig{
+			Enabled:  false,
+			Protocol: DefaultPlannerProtocol,
+			BaseURL:  DefaultPlannerBaseURL,
+			Model:    DefaultPlannerModel,
 		},
 		Share: ShareConfig{
 			DefaultShareMode:     domain.SharePinnedDisplay,
@@ -208,7 +298,7 @@ func DefaultConfig() Config {
 			HardCostLimitUSD:   5.00,
 		},
 		UI: UIConfig{
-			Language:            "zh",
+			Language:            "system",
 			Theme:               "light",
 			ReduceMotion:        false,
 			OnboardingCompleted: false,
@@ -231,7 +321,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: got %d want %d", ErrUnsupportedSchemaVersion, c.SchemaVersion, CurrentSchemaVersion)
 	}
 	switch c.Provider.Active {
-	case ProviderMock, ProviderQwen, ProviderGemini:
+	case ProviderMock, ProviderQwen, ProviderGemini, ProviderOpenAI, ProviderCustom:
 	default:
 		return fmt.Errorf("%w: unsupported provider %q", ErrInvalidConfig, c.Provider.Active)
 	}
@@ -246,8 +336,70 @@ func (c Config) Validate() error {
 	if err := validateShortIdentifier("gemini_model", c.Provider.GeminiModel, maxModelNameLen, true); err != nil {
 		return err
 	}
+	if err := validateShortIdentifier("openai_model", c.Provider.OpenAIModel, maxModelNameLen, c.Provider.Active == ProviderOpenAI); err != nil {
+		return err
+	}
+	switch c.Provider.CustomProtocol {
+	case "", CustomProtocolOpenAI, CustomProtocolAnthropic:
+	default:
+		return fmt.Errorf("%w: unsupported custom_protocol %q", ErrInvalidConfig, c.Provider.CustomProtocol)
+	}
+	if err := validateShortIdentifier("custom_model", c.Provider.CustomModel, maxModelNameLen, c.Provider.Active == ProviderCustom); err != nil {
+		return err
+	}
+	if c.Provider.Active == ProviderCustom || strings.TrimSpace(c.Provider.CustomBaseURL) != "" {
+		if _, err := VerifyCustomHTTPEndpoint(c.Provider.CustomBaseURL); err != nil {
+			return err
+		}
+	}
 	if err := validateShortIdentifier("workspace_id", c.Provider.WorkspaceID, maxWorkspaceIDLen, false); err != nil {
 		return err
+	}
+
+	// Validate L1 Decision Model configuration.
+	switch c.Decision.Strategy {
+	case "", DecisionStrategyLocalOnly, DecisionStrategyLocalFirst, DecisionStrategyHybrid:
+	default:
+		return fmt.Errorf("%w: unsupported decision.strategy %q", ErrInvalidConfig, c.Decision.Strategy)
+	}
+	switch c.Decision.Backend {
+	case "", DecisionBackendLocal, DecisionBackendGemini, DecisionBackendClef, DecisionBackendStructured:
+	default:
+		return fmt.Errorf("%w: unsupported decision.backend %q", ErrInvalidConfig, c.Decision.Backend)
+	}
+	if err := validateShortIdentifier("decision.gemini_model", c.Decision.GeminiModel, maxModelNameLen, false); err != nil {
+		return err
+	}
+	if err := validateShortIdentifier("decision.clef_model", c.Decision.ClefModel, maxModelNameLen, false); err != nil {
+		return err
+	}
+	if id := strings.TrimSpace(c.Decision.ClefAccountID); id != "" {
+		if err := validateClefAccountID(id); err != nil {
+			return err
+		}
+	}
+	if err := validateShortIdentifier("decision.structured_model", c.Decision.StructuredModel, maxModelNameLen, c.Decision.EffectiveStrategy() != DecisionStrategyLocalOnly && c.Decision.EffectiveBackend() == DecisionBackendStructured); err != nil {
+		return err
+	}
+	if (c.Decision.EffectiveStrategy() != DecisionStrategyLocalOnly && c.Decision.EffectiveBackend() == DecisionBackendStructured) || strings.TrimSpace(c.Decision.StructuredURL) != "" {
+		if _, err := VerifyCustomHTTPEndpoint(c.Decision.StructuredURL); err != nil {
+			return fmt.Errorf("%w: decision.structured_base_url: %v", ErrDisallowedEndpoint, err)
+		}
+	}
+
+	// Validate L3 General Planner LLM configuration.
+	switch c.Planner.Protocol {
+	case "", CustomProtocolOpenAI, CustomProtocolAnthropic:
+	default:
+		return fmt.Errorf("%w: unsupported planner.protocol %q", ErrInvalidConfig, c.Planner.Protocol)
+	}
+	if err := validateShortIdentifier("planner.model", c.Planner.Model, maxModelNameLen, c.Planner.Enabled); err != nil {
+		return err
+	}
+	if c.Planner.Enabled || strings.TrimSpace(c.Planner.BaseURL) != "" {
+		if _, err := VerifyCustomHTTPEndpoint(c.Planner.BaseURL); err != nil {
+			return fmt.Errorf("%w: planner.base_url: %v", ErrDisallowedEndpoint, err)
+		}
 	}
 	if c.Provider.Active == ProviderQwen && RequiresWorkspaceEndpoint(c.Provider.ActiveModel()) {
 		if strings.TrimSpace(c.Provider.WorkspaceID) != "" {
@@ -311,8 +463,8 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: soft_cost_warning_usd cannot exceed hard_cost_limit_usd", ErrInvalidConfig)
 	}
 
-	switch c.UI.Language {
-	case "zh", "en":
+	switch NormalizeLanguageCode(c.UI.Language) {
+	case "system", "zh", "en", "zh-TW", "ja", "de", "ko", "es", "fr":
 	default:
 		return fmt.Errorf("%w: unsupported language %q", ErrInvalidConfig, c.UI.Language)
 	}
@@ -328,6 +480,34 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// NormalizeLanguageCode normalizes a persisted UI.Language preference into its canonical
+// token ("system", "zh", "en", "zh-TW", "ja", "de", "ko", "es", "fr") or returns "" if invalid.
+func NormalizeLanguageCode(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "_", "-")))
+	switch s {
+	case "", "system", "auto":
+		return "system"
+	case "zh", "zh-cn", "zh-hans", "zh-sg":
+		return "zh"
+	case "zh-tw", "zh-hk", "zh-mo", "zh-hant":
+		return "zh-TW"
+	case "en", "en-us", "en-gb":
+		return "en"
+	case "ja", "ja-jp":
+		return "ja"
+	case "de", "de-de", "de-at", "de-ch":
+		return "de"
+	case "ko", "ko-kr":
+		return "ko"
+	case "es", "es-es", "es-mx", "es-419":
+		return "es"
+	case "fr", "fr-fr", "fr-ca":
+		return "fr"
+	default:
+		return ""
+	}
+}
+
 // ActiveModel returns the model identifier for the active provider.
 func (p ProviderConfig) ActiveModel() string {
 	switch p.Active {
@@ -335,11 +515,129 @@ func (p ProviderConfig) ActiveModel() string {
 		return strings.TrimSpace(p.QwenModel)
 	case ProviderGemini:
 		return strings.TrimSpace(p.GeminiModel)
+	case ProviderOpenAI:
+		m := strings.TrimSpace(p.OpenAIModel)
+		if m == "" {
+			return DefaultOpenAIModel
+		}
+		return m
+	case ProviderCustom:
+		return strings.TrimSpace(p.CustomModel)
 	case ProviderMock:
 		return "mock-tutor-v1"
 	default:
 		return ""
 	}
+}
+
+// EffectiveCustomProtocol returns the normalized custom HTTP wire protocol (defaulting to openai_compat).
+func (p ProviderConfig) EffectiveCustomProtocol() CustomProtocol {
+	if p.CustomProtocol == CustomProtocolAnthropic {
+		return CustomProtocolAnthropic
+	}
+	return CustomProtocolOpenAI
+}
+
+// EffectiveStrategy returns the normalized decision routing strategy.
+func (d DecisionConfig) EffectiveStrategy() DecisionStrategy {
+	switch d.Strategy {
+	case DecisionStrategyLocalOnly, DecisionStrategyLocalFirst, DecisionStrategyHybrid:
+		return d.Strategy
+	default:
+		return DecisionStrategyLocalFirst
+	}
+}
+
+// EffectiveBackend returns the normalized L1 decision backend.
+func (d DecisionConfig) EffectiveBackend() DecisionBackend {
+	switch d.Backend {
+	case DecisionBackendLocal, DecisionBackendGemini, DecisionBackendClef, DecisionBackendStructured:
+		return d.Backend
+	default:
+		return DecisionBackendLocal
+	}
+}
+
+// ActiveModel returns the model identifier for the active L1 decision backend.
+func (d DecisionConfig) ActiveModel() string {
+	switch d.EffectiveBackend() {
+	case DecisionBackendGemini:
+		if m := strings.TrimSpace(d.GeminiModel); m != "" {
+			return m
+		}
+		return DefaultDecisionGeminiModel
+	case DecisionBackendClef:
+		if m := strings.TrimSpace(d.ClefModel); m != "" {
+			return m
+		}
+		return DefaultDecisionClefModel
+	case DecisionBackendStructured:
+		if m := strings.TrimSpace(d.StructuredModel); m != "" {
+			return m
+		}
+		return DefaultDecisionStructuredModel
+	default:
+		return "l0-local-heuristics"
+	}
+}
+
+// ActiveSecretKey returns the OS Keychain slot for the active L1 decision backend (or "" for L0 local).
+func (d DecisionConfig) ActiveSecretKey() SecretKey {
+	switch d.EffectiveBackend() {
+	case DecisionBackendGemini:
+		return SecretKeyDecisionGeminiAPIKey
+	case DecisionBackendClef:
+		return SecretKeyDecisionClefAPIKey
+	case DecisionBackendStructured:
+		return SecretKeyDecisionCustomAPIKey
+	default:
+		return ""
+	}
+}
+
+// KeyOptional reports whether the configured L1 decision backend can operate without its dedicated key
+// (L0 local, loopback structured LLM like Ollama, or Gemini Decision falling back to main Gemini key).
+func (d DecisionConfig) KeyOptional() bool {
+	switch d.EffectiveBackend() {
+	case DecisionBackendLocal:
+		return true
+	case DecisionBackendStructured:
+		return IsLoopbackEndpoint(d.StructuredURL)
+	default:
+		return false
+	}
+}
+
+// EffectiveProtocol returns the normalized Planner wire protocol (defaulting to openai_compat).
+func (p PlannerConfig) EffectiveProtocol() CustomProtocol {
+	if p.Protocol == CustomProtocolAnthropic {
+		return CustomProtocolAnthropic
+	}
+	return CustomProtocolOpenAI
+}
+
+// ActiveSecretKey returns the OS Keychain slot for the independent general-purpose Planner LLM.
+func (p PlannerConfig) ActiveSecretKey() SecretKey {
+	return SecretKeyPlannerAPIKey
+}
+
+// KeyOptional reports whether the Planner endpoint targets local loopback (Ollama / LM Studio).
+func (p PlannerConfig) KeyOptional() bool {
+	return IsLoopbackEndpoint(p.BaseURL)
+}
+
+func validateClefAccountID(id string) error {
+	if len(id) > 64 {
+		return fmt.Errorf("%w: decision.clef_account_id exceeds 64 bytes", ErrInvalidConfig)
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		ok := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'
+		if !ok {
+			return fmt.Errorf("%w: decision.clef_account_id contains invalid characters", ErrInvalidConfig)
+		}
+	}
+	return nil
 }
 
 // ActiveSecretKey returns the allowlisted OS secret store key required by the active provider,
@@ -350,6 +648,10 @@ func (p ProviderConfig) ActiveSecretKey() SecretKey {
 		return SecretKeyQwenAPIKey
 	case ProviderGemini:
 		return SecretKeyGeminiAPIKey
+	case ProviderOpenAI:
+		return SecretKeyOpenAIAPIKey
+	case ProviderCustom:
+		return SecretKeyCustomAPIKey
 	default:
 		return ""
 	}
@@ -439,6 +741,13 @@ func ResolveVerifiedEndpoint(p ProviderConfig) (string, error) {
 			return "", err
 		}
 		return EndpointGeminiLive, nil
+	case ProviderOpenAI:
+		if err := VerifyOfficialWSSEndpoint(EndpointOpenAIRealtime); err != nil {
+			return "", err
+		}
+		return EndpointOpenAIRealtime, nil
+	case ProviderCustom:
+		return VerifyCustomHTTPEndpoint(p.CustomBaseURL)
 	default:
 		return "", fmt.Errorf("%w: unknown provider %q", ErrDisallowedEndpoint, p.Active)
 	}
@@ -449,6 +758,73 @@ var officialVerifiedHostPaths = map[string]string{
 	"dashscope-intl.aliyuncs.com":       QwenRealtimePath,
 	"dashscope-us.aliyuncs.com":         QwenRealtimePath,
 	"generativelanguage.googleapis.com": GeminiLivePath,
+	"api.openai.com":                    OpenAIRealtimePath,
+}
+
+// IsLoopbackHost reports whether host refers exclusively to the local loopback interface
+// (localhost, 127.0.0.0/8, ::1) where plain http:// (e.g. Ollama / LM Studio) is safe.
+func IsLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return addr.IsLoopback()
+	}
+	return false
+}
+
+// IsLoopbackEndpoint reports whether raw parses as an HTTP/HTTPS URL targeting a loopback host.
+func IsLoopbackEndpoint(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && IsLoopbackHost(u.Hostname())
+}
+
+// VerifyCustomHTTPEndpoint validates a user-configured multimodal model base URL:
+//   - Requires https:// for any remote host;
+//   - Allows http:// ONLY for loopback hosts (127.0.0.1 / localhost / ::1) to support local Ollama / LM Studio;
+//   - Forbids embedded credentials (userinfo), query parameters, fragments, and control characters.
+func VerifyCustomHTTPEndpoint(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("%w: custom_base_url is required", ErrDisallowedEndpoint)
+	}
+	if len(trimmed) > maxCustomURLLen {
+		return "", fmt.Errorf("%w: custom_base_url exceeds %d bytes", ErrDisallowedEndpoint, maxCustomURLLen)
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f || r == '\n' || r == '\r' || r == '\t' {
+			return "", fmt.Errorf("%w: custom_base_url contains control characters", ErrDisallowedEndpoint)
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("%w: malformed custom_base_url", ErrDisallowedEndpoint)
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("%w: custom_base_url userinfo credentials forbidden", ErrDisallowedEndpoint)
+	}
+	if u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("%w: custom_base_url must not contain query or fragment", ErrDisallowedEndpoint)
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", fmt.Errorf("%w: custom_base_url host is required", ErrDisallowedEndpoint)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !IsLoopbackHost(host) {
+			return "", fmt.Errorf("%w: plain http:// is allowed only for localhost/127.0.0.1; use https:// for remote endpoints", ErrDisallowedEndpoint)
+		}
+	default:
+		return "", fmt.Errorf("%w: custom_base_url scheme must be https (or http for localhost)", ErrDisallowedEndpoint)
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	return u.String(), nil
 }
 
 // VerifyOfficialWSSEndpoint strictly enforces wss://, default TLS port (no explicit custom port),

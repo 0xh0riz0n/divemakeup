@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -295,6 +296,9 @@ type DesktopApp struct {
 	brokerClient      *uiclient.BrokerReadClient
 	replayLoadGen     atomic.Uint64
 	onboardingVisible atomic.Bool
+	settingsVisible   atomic.Bool
+	replayVisible     atomic.Bool
+	sandboxVisible    atomic.Bool
 
 	transcriptMu     sync.Mutex
 	transcriptTurnID string
@@ -323,10 +327,26 @@ type DesktopApp struct {
 	closeDone chan struct{}
 }
 
+// detectEnvLocales reads standard POSIX/Windows locale env vars without touching MyGo's main thread.
+func detectEnvLocales() []string {
+	var out []string
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			for _, part := range strings.Split(v, ":") {
+				if p := strings.TrimSpace(part); p != "" {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // NewDesktopApp creates the M0/M1 read-only desktop assembly with default options.
 func NewDesktopApp(lang Language, enableSelfPollutionMarker bool, logger *slog.Logger) *DesktopApp {
 	return NewDesktopAppWithOptions(DesktopAppOptions{
 		Lang:                      lang,
+		LangExplicit:              lang != "" && lang != LangSystem,
 		EnableSelfPollutionMarker: enableSelfPollutionMarker,
 		Logger:                    logger,
 	})
@@ -337,8 +357,9 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	if opts.Lang != LangEN {
-		opts.Lang = LangZH
+	initLang := ResolveEffectiveLanguage(opts.Lang, detectEnvLocales()...)
+	if opts.LangExplicit {
+		initLang = ResolveEffectiveLanguage(opts.Lang, detectEnvLocales()...)
 	}
 
 	epochs := domain.NewEpochController()
@@ -403,7 +424,7 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		}
 	}
 
-	sharedLang := mygoui.NewSignal(opts.Lang)
+	sharedLang := mygoui.NewSignal(initLang)
 	lb := NewLiveBarStateWithLang(sharedLang, initialEpoch)
 	qi := NewQuickInputStateWithLang(sharedLang)
 
@@ -549,10 +570,11 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	// Apply ephemeral CLI overrides in memory ONLY (never overwriting user's config.json; Pi P1-4).
 	initCfg := core.Config()
 	// Honor persisted UI.Language from config.json unless CLI explicitly passed -lang (Audit P1-10).
-	if !opts.LangExplicit && !opts.SmokeExit && strings.TrimSpace(initCfg.UI.Language) != "" {
-		savedLang := NormalizeLanguage(initCfg.UI.Language)
-		sharedLang.Set(savedLang)
-		lb.StatusText.Set(lb.effectiveStatusText(savedLang, lb.Phase.Get()))
+	if !opts.LangExplicit && !opts.SmokeExit {
+		savedPref := NormalizeLanguagePref(initCfg.UI.Language)
+		resolvedLang := ResolveEffectiveLanguage(savedPref, detectEnvLocales()...)
+		sharedLang.Set(resolvedLang)
+		lb.StatusText.Set(lb.effectiveStatusText(resolvedLang, lb.Phase.Get()))
 	}
 	if opts.SmokeExit {
 		initCfg.Provider.Active = config.ProviderMock
@@ -587,8 +609,13 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		perms, _ = mygoPermissionAdapter{}.CheckAll()
 	}
 	app.Settings = NewSettingsState(sharedLang, initCfg, keyConfigured, nil)
+	if opts.LangExplicit {
+		app.Settings.LangPref.Set(NormalizeLanguagePref(string(opts.Lang)))
+	}
 	app.Onboarding = NewOnboardingUIState(sharedLang, core.OnboardingState(), perms)
-	app.Onboarding.ProviderReady.Set(initCfg.Provider.Active != config.ProviderMock && keyConfigured)
+	providerReadyInit := initCfg.Provider.Active != config.ProviderMock &&
+		(keyConfigured || (initCfg.Provider.Active == config.ProviderCustom && config.IsLoopbackEndpoint(initCfg.Provider.CustomBaseURL)))
+	app.Onboarding.ProviderReady.Set(providerReadyInit)
 	app.SandboxPreview = NewSandboxPreviewState(sharedLang, ovMgr)
 	app.Replay = NewReplayUIState(sharedLang, NewReplayStore())
 
@@ -777,7 +804,9 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		cfg := app.Core.Config()
 		ready := false
 		if cfg.Provider.Active != config.ProviderMock {
-			if sk := cfg.Provider.ActiveSecretKey(); sk != "" {
+			if cfg.Provider.Active == config.ProviderCustom && config.IsLoopbackEndpoint(cfg.Provider.CustomBaseURL) {
+				ready = true
+			} else if sk := cfg.Provider.ActiveSecretKey(); sk != "" {
 				if has, err := app.Core.HasAPIKey(sk); err == nil && has {
 					ready = true
 				}
@@ -790,7 +819,16 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		})
 	}
 
-	// Wire Settings callbacks to SessionCore ReauthGate & write-only SecretStore.
+	// Wire Settings callbacks to SessionCore ReauthGate, Connectivity Probes & write-only SecretStore.
+	app.Settings.OnTestConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
+		return app.Core.TestProviderConnection(context.Background(), cfg, draftKey)
+	}
+	app.Settings.OnTestDecisionConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
+		return app.Core.TestDecisionConnection(context.Background(), cfg, draftKey)
+	}
+	app.Settings.OnTestPlannerConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
+		return app.Core.TestPlannerConnection(context.Background(), cfg, draftKey)
+	}
 	app.Settings.OnSaveKey = func(key config.SecretKey, rawBytes []byte) error {
 		err := app.Core.SaveAPIKey(key, rawBytes)
 		if err == nil {
@@ -1081,9 +1119,9 @@ func buildOfflineSandboxReplaySteps(lang Language) (string, string, []ReplayStep
 				ID:     fmt.Sprintf("replay_%s_%d", sb.ID, i),
 			})
 		}
-		sbTitle := sb.TitleZH
-		if lang == LangEN {
-			sbTitle = sb.TitleEN
+		sbTitle := sb.TitleEN
+		if lang == LangZH || lang == LangZHTW {
+			sbTitle = sb.TitleZH
 		}
 		steps = append(steps, ReplayStep{
 			Seq:         seq,
@@ -1156,6 +1194,26 @@ func (a *DesktopApp) Run() error {
 	defer offQuitCanceled()
 
 	mygo.App.WhenReady(func() {
+		// Declare all 8 supported languages to MyGo so native OS locale matching works cross-platform.
+		mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant", "ja", "de", "ko", "es", "fr")
+		queryOSLocales := func() []string {
+			locs := mygo.App.PreferredLanguages()
+			if cur := strings.TrimSpace(mygo.App.Locale()); cur != "" {
+				locs = append(locs, cur)
+			}
+			locs = append(locs, detectEnvLocales()...)
+			return locs
+		}
+		// Immediately sync UI language to OS preferred language when user selected "Follow System".
+		if !a.opts.SmokeExit && !a.opts.LangExplicit {
+			pref := NormalizeLanguagePref(a.Core.Config().UI.Language)
+			if pref == LangSystem {
+				osLang := ResolveSystemLanguage(queryOSLocales()...)
+				a.LiveBar.Lang.Set(osLang)
+				a.LiveBar.StatusText.Set(a.LiveBar.effectiveStatusText(osLang, a.LiveBar.Phase.Get()))
+			}
+		}
+
 		// 1. LiveBar (non-focusing floating panel) with content protection on all workspaces,
 		// anchored cleanly near top-center of the primary display WorkArea.
 		liveOpts := LiveBarWindowOptions(a.LiveBar)
@@ -1253,7 +1311,11 @@ func (a *DesktopApp) Run() error {
 		}
 		settingsWin := mygo.NewWindow(settingsOpts)
 		applyWindowContentProtection(settingsWin)
+		settingsWin.OnHide(func() {
+			a.settingsVisible.Store(false)
+		})
 		settingsWin.OnClose(func(e *mygo.CloseEvent) {
+			a.settingsVisible.Store(false)
 			a.Settings.ClearDraft()
 			if quitting.Load() {
 				return
@@ -1302,11 +1364,15 @@ func (a *DesktopApp) Run() error {
 		// 4b. Built-in 100% Native GPU Replay timeline window (fail-closed exclusion + SetContentProtection(true)).
 		replayWin := NewReplayWindow(a.Replay)
 		closeReplay := func() {
+			a.replayVisible.Store(false)
 			a.replayLoadGen.Add(1) // Invalidate any in-flight async Replay load (Codex P2-07).
 			a.Core.SetReplayVisible(false)
 			a.OverlayManager.ClearAll(a.Epochs.Current())
 			replayWin.Hide()
 		}
+		replayWin.OnHide(func() {
+			a.replayVisible.Store(false)
+		})
 		replayWin.OnClose(func(e *mygo.CloseEvent) {
 			if quitting.Load() {
 				return
@@ -1319,14 +1385,21 @@ func (a *DesktopApp) Run() error {
 		// 4c. Interactive offline visual Sandbox Preview window (Audit P0-6).
 		sandboxWin := mygo.NewWindow(SandboxWindowOptions(a.SandboxPreview))
 		applyWindowContentProtection(sandboxWin)
+		sandboxWin.OnHide(func() {
+			a.sandboxVisible.Store(false)
+		})
 		sandboxWin.OnClose(func(e *mygo.CloseEvent) {
+			a.sandboxVisible.Store(false)
 			if quitting.Load() {
 				return
 			}
 			e.PreventDefault()
 			sandboxWin.Hide()
 		})
-		a.SandboxPreview.OnClose = func() { sandboxWin.Hide() }
+		a.SandboxPreview.OnClose = func() {
+			a.sandboxVisible.Store(false)
+			sandboxWin.Hide()
+		}
 
 		// 5. Dynamic per-display Overlay windows with complete destroy + security-flag rebuild (Pi P1-7)
 		// and on-demand Show/Hide so idle startup NEVER places a full-screen window over user apps.
@@ -1502,11 +1575,15 @@ func (a *DesktopApp) Run() error {
 				refreshPermissionsUI(false)
 			}
 			settingsWin.SetTitle(copyFor(a.Settings.Lang.Get()).SettingsTitle)
+			a.settingsVisible.Store(true)
 			settingsWin.Show()
 			settingsWin.Focus()
 		}
 		openSettings := func() {
 			openControlCenter(TabModels)
+		}
+		openAbout := func() {
+			openControlCenter(TabAbout)
 		}
 		openOnboarding := func() {
 			a.onboardingVisible.Store(true)
@@ -1534,6 +1611,7 @@ func (a *DesktopApp) Run() error {
 					return
 				}
 				a.Replay.TaskHeader.Set(title)
+				a.replayVisible.Store(true)
 				replayWin.Show()
 				replayWin.Focus()
 			}
@@ -1652,6 +1730,8 @@ func (a *DesktopApp) Run() error {
 			}
 		})
 		runTogglePTT := func() {
+			// Guaranteed LiveBar restore on global hotkey (Way 3 of 4-way recovery).
+			mygo.RunOnMain(func() { liveWin.Show() })
 			// Codex P1-3: Track pending async mic open under pttStateMu so a second hotkey press
 			// while opening cleanly cancels the open instead of spawning a duplicate BeginPTT.
 			a.pttStateMu.Lock()
@@ -1777,6 +1857,7 @@ func (a *DesktopApp) Run() error {
 			OnOpenSettings:   openSettings,
 			OnOpenOnboarding: openOnboarding,
 			OnOpenReplay:     openReplay,
+			OnOpenAbout:      openAbout,
 			OnQuit:           func() { mygo.App.Quit() },
 		}
 		if t, err := SetupTray(a.LiveBar.Lang.Get(), trayCB); err == nil {
@@ -1785,10 +1866,25 @@ func (a *DesktopApp) Run() error {
 			a.Logger.Warn("system tray unavailable on host", "err", err)
 		}
 
+		applyNativeMenus := func(lang Language) {
+			if a.opts.SmokeExit {
+				return
+			}
+			mygo.App.SetMenu(BuildAppMenu(lang, trayCB))
+			mygo.App.Dock.SetMenu(BuildDockMenu(lang, trayCB))
+		}
+		applyNativeMenus(a.LiveBar.Lang.Get())
+
 		if !a.opts.SmokeExit {
-			// Audit P1-2 & P0-10: Clicking Dock icon or launching a second instance restores LiveBar cleanly.
+			// 4-way LiveBar recovery: Dock click, App activation with no secondary window open,
+			// Dock right-click menu, Native App Menu Bar, Global Hotkey, Control Center General tab, and System Tray.
 			mygo.App.OnActivate(func(_ bool) {
 				liveWin.Show()
+			})
+			mygo.App.OnDidBecomeActive(func() {
+				if !a.settingsVisible.Load() && !a.onboardingVisible.Load() && !a.replayVisible.Load() && !a.sandboxVisible.Load() {
+					liveWin.Show()
+				}
 			})
 			mygo.App.OnSecondInstance(func(args []string, _ string) {
 				liveWin.Show()
@@ -1802,8 +1898,10 @@ func (a *DesktopApp) Run() error {
 			})
 		}
 
-		a.LiveBar.OnLangChange = func(lang Language) {
+		applyResolvedLanguage := func(lang Language, persistPref Language, shouldPersist bool) {
 			c := copyFor(lang)
+			a.LiveBar.Lang.Set(lang)
+			a.LiveBar.StatusText.Set(a.LiveBar.effectiveStatusText(lang, a.LiveBar.Phase.Get()))
 			inputWin.SetTitle(c.InputTitle)
 			settingsWin.SetTitle(c.SettingsTitle)
 			onbWin.SetTitle(c.OnbTitle)
@@ -1812,6 +1910,10 @@ func (a *DesktopApp) Run() error {
 			if tray != nil {
 				tray.SetToolTip(c.TrayTooltip)
 				tray.SetMenu(BuildTrayMenu(lang, trayCB))
+			}
+			applyNativeMenus(lang)
+			if !shouldPersist {
+				return
 			}
 			// Persist language choice in strict latest-wins order so rapid toggles never invert on disk (Codex P2-2).
 			seq := a.langSeq.Add(1)
@@ -1824,7 +1926,25 @@ func (a *DesktopApp) Run() error {
 				if err := a.Core.SaveLanguage(l); err != nil {
 					a.Logger.Warn("persist language preference failed", "err", err)
 				}
-			}(seq, string(lang))
+			}(seq, string(persistPref))
+		}
+
+		if !a.opts.SmokeExit {
+			mygo.App.OnLocaleChanged(func(_ string) {
+				if a.Settings != nil && a.Settings.LangPref != nil && a.Settings.LangPref.Get() == LangSystem {
+					next := ResolveSystemLanguage(queryOSLocales()...)
+					mygo.RunOnMain(func() {
+						applyResolvedLanguage(next, LangSystem, false)
+					})
+				}
+			})
+		}
+
+		a.LiveBar.OnLangChange = func(lang Language) {
+			if a.Settings != nil && a.Settings.LangPref != nil {
+				a.Settings.LangPref.Set(lang)
+			}
+			applyResolvedLanguage(lang, lang, true)
 		}
 		a.LiveBar.OnOpenInput = func() {
 			a.QuickInput.ErrorText.Set("")
@@ -1844,13 +1964,15 @@ func (a *DesktopApp) Run() error {
 		a.LiveBar.OnIssueAction = executeIssueAction
 
 		// Wire Control Center tabs & instant preferences cleanly onto authoritative handlers.
+		a.Settings.OnLangPrefChange = func(pref Language) {
+			resolved := ResolveEffectiveLanguage(pref, queryOSLocales()...)
+			applyResolvedLanguage(resolved, pref, true)
+		}
 		a.Settings.OnLangChange = func(lang Language) {
-			a.Dispatcher.Post(WindowRoleLiveBar, func() {
-				a.LiveBar.StatusText.Set(a.LiveBar.effectiveStatusText(lang, a.LiveBar.Phase.Get()))
-			})
-			if a.LiveBar.OnLangChange != nil {
-				a.LiveBar.OnLangChange(lang)
-			}
+			applyResolvedLanguage(lang, lang, true)
+		}
+		a.Settings.OnShowLiveBar = func() {
+			liveWin.Show()
 		}
 		a.Settings.OnThemeChange = func(mode ThemeMode) {
 			a.broadcastTheme(mode)
@@ -2063,6 +2185,7 @@ func (a *DesktopApp) Run() error {
 			}(text)
 		}
 		a.Settings.OnClose = func() {
+			a.settingsVisible.Store(false)
 			a.Settings.ClearDraft()
 			settingsWin.Hide()
 		}
@@ -2072,6 +2195,7 @@ func (a *DesktopApp) Run() error {
 				a.SandboxPreview.SandboxID.Set(sandboxID)
 				a.SandboxPreview.PassedText.Set("")
 				sandboxWin.SetTitle(copyFor(a.SandboxPreview.Lang.Get()).OnbSandboxWindowTitle)
+				a.sandboxVisible.Store(true)
 				sandboxWin.Show()
 				sandboxWin.Focus()
 			})

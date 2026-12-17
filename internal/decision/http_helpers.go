@@ -77,6 +77,15 @@ func newHardenedHTTPClient(timeout time.Duration, override *http.Client) *http.C
 	}
 }
 
+func isLoopbackURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
 // ValidateDecisionEndpoint enforces HTTPS on all remote decision endpoints, permitting plain HTTP
 // ONLY for explicit loopback addresses (127.0.0.1 / ::1 / localhost) in local tests (Pi P2-3).
 func ValidateDecisionEndpoint(raw string) error {

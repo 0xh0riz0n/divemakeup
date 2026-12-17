@@ -68,12 +68,21 @@ type IssueAction struct {
 	Primary bool
 }
 
-// Label returns the localized button label for lang ("en" or default "zh").
+// Label returns the localized button label for lang across all 8 supported languages (default zh).
 func (a IssueAction) Label(lang string) string {
-	if strings.EqualFold(strings.TrimSpace(lang), "en") {
+	norm := normalizeIssueLang(lang)
+	if norm == "zh" {
+		return a.LabelZH
+	}
+	if norm == "en" {
 		return a.LabelEN
 	}
-	return a.LabelZH
+	if m, ok := localizedActionLabels[norm]; ok {
+		if txt, exists := m[a.Kind]; exists && txt != "" {
+			return txt
+		}
+	}
+	return a.LabelEN
 }
 
 // Issue is a structured, PII-free, secret-free, actionable runtime issue card.
@@ -90,20 +99,38 @@ type Issue struct {
 	OccurredAt time.Time
 }
 
-// Title returns the localized title for lang ("en" or default "zh").
+// Title returns the localized title for lang across all 8 supported languages (default zh).
 func (i Issue) Title(lang string) string {
-	if strings.EqualFold(strings.TrimSpace(lang), "en") {
+	norm := normalizeIssueLang(lang)
+	if norm == "zh" {
+		return i.TitleZH
+	}
+	if norm == "en" {
 		return i.TitleEN
 	}
-	return i.TitleZH
+	if m, ok := localizedIssueTexts[norm]; ok {
+		if txt, exists := m[i.Code]; exists && txt.Title != "" {
+			return txt.Title
+		}
+	}
+	return i.TitleEN
 }
 
-// Summary returns the localized summary for lang ("en" or default "zh").
+// Summary returns the localized summary for lang across all 8 supported languages (default zh).
 func (i Issue) Summary(lang string) string {
-	if strings.EqualFold(strings.TrimSpace(lang), "en") {
+	norm := normalizeIssueLang(lang)
+	if norm == "zh" {
+		return i.SummaryZH
+	}
+	if norm == "en" {
 		return i.SummaryEN
 	}
-	return i.SummaryZH
+	if m, ok := localizedIssueTexts[norm]; ok {
+		if txt, exists := m[i.Code]; exists && txt.Summary != "" {
+			return txt.Summary
+		}
+	}
+	return i.SummaryEN
 }
 
 func makeAction(kind IssueActionKind, primary bool) IssueAction {

@@ -151,7 +151,7 @@ sed \
   -e "s|__BUILD_NUMBER__|${BUILD_NUMBER}|g" \
   packaging/macos/Info.plist.tmpl > "${APP_DIR}/Contents/Info.plist"
 
-LDFLAGS="-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION}"
+LDFLAGS="-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION} -X github.com/web-casa/divemakeup/internal/ui.AppVersion=${VERSION}"
 ALL_CMDS=(
   dive
   dive-broker

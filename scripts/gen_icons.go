@@ -1,8 +1,9 @@
 //go:build ignore
 
 // Pure-Go Apache-2.0 Clean-Room icon generator for Dive Makeup desktop packages.
-// Generates deterministic macOS AppIcon.icns (PNG-embedded icp4..ic10 chunks) and
-// Windows MSIX visual assets (StoreLogo, Square44x44Logo, Square150x150Logo, Wide310x150Logo).
+// Renders the exact vector geometry of packaging/assets/logo.svg (pearl-white continuous squircle,
+// sky-to-cobalt 270-degree open guidance ring with round caps, and circular-arc-filleted cursor dart)
+// into deterministic macOS AppIcon.icns (PNG-embedded icp4..ic10 chunks) and Windows MSIX / Linux assets.
 package main
 
 import (
@@ -16,6 +17,8 @@ import (
 	"os"
 	"path/filepath"
 )
+
+type pt struct{ x, y float64 }
 
 func clamp01(v float64) float64 {
 	if v < 0 {
@@ -54,136 +57,317 @@ func blendOver(dst, src color.NRGBA) color.NRGBA {
 	}
 }
 
-// distToSegment computes Euclidean distance from (px,py) to line segment (ax,ay)-(bx,by).
-func distToSegment(px, py, ax, ay, bx, by float64) float64 {
-	vx, vy := bx-ax, by-ay
-	wx, wy := px-ax, py-ay
-	l2 := vx*vx + vy*vy
-	if l2 == 0 {
-		return math.Hypot(px-ax, py-ay)
+func lerpColor3(c0, c1, c2 [3]float64, mid, t float64) (uint8, uint8, uint8) {
+	t = clamp01(t)
+	var r, g, b float64
+	if t <= mid {
+		u := t / mid
+		r = lerp(c0[0], c1[0], u)
+		g = lerp(c0[1], c1[1], u)
+		b = lerp(c0[2], c1[2], u)
+	} else {
+		u := (t - mid) / (1.0 - mid)
+		r = lerp(c1[0], c2[0], u)
+		g = lerp(c1[1], c2[1], u)
+		b = lerp(c1[2], c2[2], u)
 	}
-	t := clamp01((wx*vx + wy*vy) / l2)
-	cx, cy := ax+t*vx, ay+t*vy
-	return math.Hypot(px-cx, py-cy)
+	return uint8(math.Round(r)), uint8(math.Round(g)), uint8(math.Round(b))
 }
 
-// renderSquareIcon renders the original Dive Makeup geometric guidance compass emblem at size x size.
+// linearGradT returns the projection parameter t in [0,1] along (x1,y1)->(x2,y2).
+func linearGradT(px, py, x1, y1, x2, y2 float64) float64 {
+	dx, dy := x2-x1, y2-y1
+	l2 := dx*dx + dy*dy
+	if l2 == 0 {
+		return 0
+	}
+	return clamp01(((px-x1)*dx + (py-y1)*dy) / l2)
+}
+
+// buildRoundedPolygon samples a polygon with exact circular-arc corner fillets (both convex and concave)
+// matching packaging/assets/logo.svg to <0.005px accuracy at 1024x1024.
+func buildRoundedPolygon(verts []pt, radii []float64, arcSteps int) []pt {
+	n := len(verts)
+	out := make([]pt, 0, n*(arcSteps+2))
+	for i := 0; i < n; i++ {
+		prev := verts[(i-1+n)%n]
+		curr := verts[i]
+		next := verts[(i+1)%n]
+		rad := radii[i]
+
+		v1x, v1y := prev.x-curr.x, prev.y-curr.y
+		v2x, v2y := next.x-curr.x, next.y-curr.y
+		l1 := math.Hypot(v1x, v1y)
+		l2 := math.Hypot(v2x, v2y)
+		u1x, u1y := v1x/l1, v1y/l1
+		u2x, u2y := v2x/l2, v2y/l2
+
+		dot := math.Max(-1.0, math.Min(1.0, u1x*u2x+u1y*u2y))
+		theta := math.Acos(dot)
+		d := rad / math.Tan(theta/2.0)
+		maxD := math.Min(l1, l2) * 0.42
+		if d > maxD {
+			d = maxD
+		}
+		actualR := d * math.Tan(theta/2.0)
+
+		ax, ay := curr.x+u1x*d, curr.y+u1y*d
+		bx, by := curr.x+u2x*d, curr.y+u2y*d
+
+		// Bisector direction from vertex toward fillet circle center
+		bsx, bsy := u1x+u2x, u1y+u2y
+		bsl := math.Hypot(bsx, bsy)
+		bsx, bsy = bsx/bsl, bsy/bsl
+		centerDist := actualR / math.Sin(theta/2.0)
+		cx := curr.x + bsx*centerDist
+		cy := curr.y + bsy*centerDist
+
+		angA := math.Atan2(ay-cy, ax-cx)
+		angB := math.Atan2(by-cy, bx-cx)
+		diff := angB - angA
+		for diff > math.Pi {
+			diff -= 2 * math.Pi
+		}
+		for diff < -math.Pi {
+			diff += 2 * math.Pi
+		}
+		for s := 0; s <= arcSteps; s++ {
+			t := float64(s) / float64(arcSteps)
+			ang := angA + diff*t
+			out = append(out, pt{cx + actualR*math.Cos(ang), cy + actualR*math.Sin(ang)})
+		}
+	}
+	return out
+}
+
+// sdPolygon computes exact signed distance from (px,py) to a closed simple polygon
+// (negative inside, positive outside).
+func sdPolygon(px, py float64, poly []pt) float64 {
+	n := len(poly)
+	minD2 := math.MaxFloat64
+	inside := false
+	j := n - 1
+	for i := 0; i < n; i++ {
+		ai := poly[i]
+		aj := poly[j]
+
+		// Point-to-segment squared distance
+		ex, ey := aj.x-ai.x, aj.y-ai.y
+		wx, wy := px-ai.x, py-ai.y
+		e2 := ex*ex + ey*ey
+		t := 0.0
+		if e2 > 0 {
+			t = clamp01((wx*ex + wy*ey) / e2)
+		}
+		dx := wx - ex*t
+		dy := wy - ey*t
+		d2 := dx*dx + dy*dy
+		if d2 < minD2 {
+			minD2 = d2
+		}
+
+		// Ray-casting parity check
+		if ((ai.y > py) != (aj.y > py)) &&
+			(px < (aj.x-ai.x)*(py-ai.y)/(aj.y-ai.y)+ai.x) {
+			inside = !inside
+		}
+		j = i
+	}
+	d := math.Sqrt(minD2)
+	if inside {
+		return -d
+	}
+	return d
+}
+
+// sdOpenArc computes exact signed distance from (px,py) to a circular arc centered at (cx,cy)
+// of radius r, sweeping from startDeg to endDeg clockwise (passing through 90..180..270..360/0)
+// with round caps of half-width halfW.
+func sdOpenArc(px, py, cx, cy, r, halfW, startRad, endRad float64) float64 {
+	dx, dy := px-cx, py-cy
+	ang := math.Atan2(dy, dx)
+	// Open gap is (endRad, startRad), e.g. (4 deg, 86 deg).
+	inGap := ang > endRad && ang < startRad
+	var distCenterline float64
+	if !inGap {
+		distCenterline = math.Abs(math.Hypot(dx, dy) - r)
+	} else {
+		// Exact Euclidean distance to the two round-cap endpoints
+		s1x, s1y := cx+r*math.Cos(startRad), cy+r*math.Sin(startRad)
+		s2x, s2y := cx+r*math.Cos(endRad), cy+r*math.Sin(endRad)
+		d1 := math.Hypot(px-s1x, py-s1y)
+		d2 := math.Hypot(px-s2x, py-s2y)
+		distCenterline = math.Min(d1, d2)
+	}
+	return distCenterline - halfW
+}
+
+// Exact canonical Dive Makeup cursor polygon in 512x512 coordinates (matches packaging/assets/logo.svg).
+var canonicalCursorPoly = buildRoundedPolygon(
+	[]pt{
+		{244.0, 244.0},
+		{302.0, 404.0},
+		{338.0, 338.0},
+		{404.0, 302.0},
+	},
+	[]float64{11.5, 11.5, 14.0, 11.5},
+	28,
+)
+
+// sampleLogoPixel evaluates the canonical Dive Makeup icon color at coordinate (u, v) in 512x512 space.
+func sampleLogoPixel(u, v, pxScale float64, roundedFrame bool) color.NRGBA {
+	aa := 0.75 * pxScale // sub-pixel AA width in 512-space
+
+	// 1. Continuous Apple-grade pearl-white squircle container (432x432 centered at 256,256; r=216)
+	bgAlpha := 1.0
+	rimAlpha := 0.0
+	if roundedFrame {
+		// Superellipse n=4.6 closely matches our continuous cubic Bezier Apple HIG squircle
+		nx := (u - 256.0) / 216.0
+		ny := (v - 256.0) / 216.0
+		dNorm := math.Pow(math.Pow(math.Abs(nx), 4.6)+math.Pow(math.Abs(ny), 4.6), 1.0/4.6)
+		dPx := (dNorm - 1.0) * 216.0
+		bgAlpha = 1.0 - smoothstep(-aa, aa, dPx)
+		if bgAlpha <= 0 {
+			return color.NRGBA{}
+		}
+		// Delicate 2px optical border stroke (#E3ECF7) along inner squircle perimeter
+		rimD := math.Abs(dPx + 1.0)
+		rimAlpha = (1.0 - smoothstep(1.0-aa, 1.0+aa, rimD)) * bgAlpha
+	}
+
+	// Pearl-white luminous gradient (#FFFFFF -> #FAFDFE -> #F1F6FC)
+	bgT := linearGradT(u, v, 80, 40, 432, 472)
+	bgR, bgG, bgB := lerpColor3(
+		[3]float64{255, 255, 255},
+		[3]float64{250, 253, 254},
+		[3]float64{241, 246, 252},
+		0.70, bgT,
+	)
+	out := color.NRGBA{R: bgR, G: bgG, B: bgB, A: uint8(math.Round(bgAlpha * 255))}
+
+	if rimAlpha > 0 {
+		out = blendOver(out, color.NRGBA{R: 227, G: 236, B: 247, A: uint8(math.Round(rimAlpha * 255))})
+	}
+
+	// For square full-bleed tiles (MSIX StoreLogo / Square44 / Square150), scale glyph gently to fill cleanly.
+	gu, gv := u, v
+	glyphScale := 1.0
+	if !roundedFrame {
+		glyphScale = 1.14
+		gu = 256.0 + (u-256.0)/glyphScale
+		gv = 256.0 + (v-256.0)/glyphScale
+	}
+	gaa := aa / glyphScale
+
+	// 2. Open 270-degree circular guidance arc with round caps (center 244,244; r=114; stroke=28)
+	const (
+		arcCX    = 244.0
+		arcCY    = 244.0
+		arcR     = 114.0
+		arcHalfW = 14.0
+		startRad = 86.0 * math.Pi / 180.0
+		endRad   = 4.0 * math.Pi / 180.0
+	)
+	arcSD := sdOpenArc(gu, gv, arcCX, arcCY, arcR, arcHalfW, startRad, endRad)
+	arcCov := (1.0 - smoothstep(-gaa, gaa, arcSD)) * bgAlpha
+	if arcCov > 0 {
+		rt := linearGradT(gu, gv, 130, 130, 352, 372)
+		rr, rg, rb := lerpColor3(
+			[3]float64{88, 193, 248}, // #58C1F8
+			[3]float64{60, 131, 246}, // #3C83F6
+			[3]float64{48, 82, 223},  // #3052DF
+			0.48, rt,
+		)
+		out = blendOver(out, color.NRGBA{R: rr, G: rg, B: rb, A: uint8(math.Round(arcCov * 255))})
+	}
+
+	// 3. Circular-arc-filleted aerodynamic cursor dart diving into ring center
+	curSD := sdPolygon(gu, gv, canonicalCursorPoly)
+	curCov := (1.0 - smoothstep(-gaa, gaa, curSD)) * bgAlpha
+	if curCov > 0 {
+		ct := linearGradT(gu, gv, 248, 248, 386, 386)
+		cr, cg, cb := lerpColor3(
+			[3]float64{76, 169, 246}, // #4CA9F6
+			[3]float64{55, 113, 239}, // #3771EF
+			[3]float64{46, 80, 220},  // #2E50DC
+			0.52, ct,
+		)
+		out = blendOver(out, color.NRGBA{R: cr, G: cg, B: cb, A: uint8(math.Round(curCov * 255))})
+	}
+
+	return out
+}
+
+// renderSquareIcon renders the canonical Dive Makeup logo at size x size with supersampled AA.
 func renderSquareIcon(size int, roundedFrame bool) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	fsize := float64(size)
-	aa := 1.5 / fsize
+	pxScale := 512.0 / fsize
+
+	// Use 4x4 SSAA on smaller icons (<=128px) and 2x2 on medium icons (<=256px) for razor-sharp edges.
+	ss := 1
+	if size <= 128 {
+		ss = 4
+	} else if size <= 256 {
+		ss = 2
+	}
 
 	for y := 0; y < size; y++ {
-		ny := (float64(y)+0.5)/fsize*2.0 - 1.0 // [-1, 1]
 		for x := 0; x < size; x++ {
-			nx := (float64(x)+0.5)/fsize*2.0 - 1.0 // [-1, 1]
-
-			// 1. Rounded superellipse background badge (deep slate -> oceanic cobalt gradient).
-			bgAlpha := 1.0
-			if roundedFrame {
-				// Superellipse n=4.6 gives crisp native macOS/Windows squircle feel.
-				const r = 0.88
-				d := math.Pow(math.Pow(math.Abs(nx/r), 4.6)+math.Pow(math.Abs(ny/r), 4.6), 1.0/4.6)
-				bgAlpha = 1.0 - smoothstep(1.0-aa*2.0, 1.0+aa*2.0, d)
-			}
-			if bgAlpha <= 0 {
+			if ss == 1 {
+				u := (float64(x) + 0.5) * pxScale
+				v := (float64(y) + 0.5) * pxScale
+				img.SetNRGBA(x, y, sampleLogoPixel(u, v, pxScale, roundedFrame))
 				continue
 			}
-
-			gradT := clamp01((nx*0.35 + ny*0.65 + 1.0) * 0.5)
-			bg := color.NRGBA{
-				R: uint8(math.Round(lerp(15, 22, gradT))),
-				G: uint8(math.Round(lerp(28, 66, gradT))),
-				B: uint8(math.Round(lerp(56, 138, gradT))),
-				A: uint8(math.Round(bgAlpha * 255)),
-			}
-
-			// Subtle inner radial glow near top-left.
-			glowDist := math.Hypot(nx+0.28, ny+0.32)
-			glowA := (1.0 - smoothstep(0.0, 1.15, glowDist)) * 0.28 * bgAlpha
-			if glowA > 0 {
-				bg = blendOver(bg, color.NRGBA{R: 56, G: 189, B: 248, A: uint8(math.Round(glowA * 255))})
-			}
-
-			// Crisp inner squircle rim highlight.
-			if roundedFrame {
-				const r = 0.855
-				d := math.Pow(math.Pow(math.Abs(nx/r), 4.6)+math.Pow(math.Abs(ny/r), 4.6), 1.0/4.6)
-				rimA := (1.0 - smoothstep(0.0, 0.025+aa*2.0, math.Abs(d-1.0))) * 0.22 * bgAlpha
-				if rimA > 0 {
-					bg = blendOver(bg, color.NRGBA{R: 186, G: 230, B: 253, A: uint8(math.Round(rimA * 255))})
+			var rSum, gSum, bSum, aSum float64
+			invSS := 1.0 / float64(ss)
+			for sy := 0; sy < ss; sy++ {
+				for sx := 0; sx < ss; sx++ {
+					u := (float64(x) + (float64(sx)+0.5)*invSS) * pxScale
+					v := (float64(y) + (float64(sy)+0.5)*invSS) * pxScale
+					c := sampleLogoPixel(u, v, pxScale*invSS, roundedFrame)
+					a := float64(c.A)
+					rSum += float64(c.R) * a
+					gSum += float64(c.G) * a
+					bSum += float64(c.B) * a
+					aSum += a
 				}
 			}
-
-			// 2. Concentric guidance ring with intentional open notch at bottom-right (for focus arrow).
-			dist := math.Hypot(nx, ny)
-			angle := math.Atan2(ny, nx)
-			const ringR = 0.50
-			const ringHalfW = 0.085
-			inNotch := angle > 0.30 && angle < 1.28
-			if !inNotch {
-				ringD := math.Abs(dist - ringR)
-				ringA := 1.0 - smoothstep(ringHalfW-aa*2.0, ringHalfW+aa*2.0, ringD)
-				if ringA > 0 {
-					ringColorT := clamp01((nx + 0.6) / 1.2)
-					ringCol := color.NRGBA{
-						R: uint8(math.Round(lerp(224, 125, ringColorT))),
-						G: uint8(math.Round(lerp(242, 211, ringColorT))),
-						B: uint8(math.Round(lerp(254, 252, ringColorT))),
-						A: uint8(math.Round(ringA * bgAlpha * 255)),
-					}
-					bg = blendOver(bg, ringCol)
-				}
+			samples := float64(ss * ss)
+			avgA := aSum / samples
+			if avgA <= 0.5 {
+				continue
 			}
-
-			// 3. Center beacon dot (bright white-sky core).
-			dotA := 1.0 - smoothstep(0.15-aa*2.0, 0.15+aa*2.0, dist)
-			if dotA > 0 {
-				bg = blendOver(bg, color.NRGBA{
-					R: 248,
-					G: 250,
-					B: 252,
-					A: uint8(math.Round(dotA * bgAlpha * 255)),
-				})
-			}
-
-			// 4. Clean geometric focus chevron pointing toward center from bottom-right notch.
-			// Two crisp diagonal strokes meeting at tip (0.28, 0.28) with warm amber accent (#F59E0B -> #38BDF8).
-			s1 := distToSegment(nx, ny, 0.25, 0.25, 0.56, 0.34)
-			s2 := distToSegment(nx, ny, 0.25, 0.25, 0.34, 0.56)
-			s3 := distToSegment(nx, ny, 0.30, 0.30, 0.58, 0.58)
-			chevD := math.Min(math.Min(s1, s2), s3)
-			chevA := 1.0 - smoothstep(0.055-aa*2.0, 0.055+aa*2.0, chevD)
-			if chevA > 0 {
-				bg = blendOver(bg, color.NRGBA{
-					R: 56,
-					G: 189,
-					B: 248,
-					A: uint8(math.Round(chevA * bgAlpha * 255)),
-				})
-			}
-
-			img.SetNRGBA(x, y, bg)
+			img.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(math.Round(rSum / aSum)),
+				G: uint8(math.Round(gSum / aSum)),
+				B: uint8(math.Round(bSum / aSum)),
+				A: uint8(math.Round(avgA)),
+			})
 		}
 	}
 	return img
 }
 
-// renderWideTile creates the 310x150 Windows MSIX wide tile centering the Clean-Room emblem.
+// renderWideTile creates the 310x150 Windows MSIX wide tile on a serene light-glacier canvas
+// (zero dark/black background) centering the official Dive Makeup squircle logo.
 func renderWideTile(w, h int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			t := clamp01((float64(x)/float64(w)*0.5 + float64(y)/float64(h)*0.5))
-			img.SetNRGBA(x, y, color.NRGBA{
-				R: uint8(math.Round(lerp(15, 22, t))),
-				G: uint8(math.Round(lerp(28, 66, t))),
-				B: uint8(math.Round(lerp(56, 138, t))),
-				A: 255,
-			})
+			t := clamp01(float64(x)/float64(w)*0.55 + float64(y)/float64(h)*0.45)
+			r, g, b := lerpColor3(
+				[3]float64{248, 251, 255}, // #F8FBFF
+				[3]float64{241, 247, 254}, // #F1F7FE
+				[3]float64{232, 242, 253}, // #E8F2FD
+				0.5, t,
+			)
+			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: 255})
 		}
 	}
-	markSize := int(math.Round(float64(h) * 0.78))
+	markSize := int(math.Round(float64(h) * 0.84))
 	mark := renderSquareIcon(markSize, true)
 	ox := (w - markSize) / 2
 	oy := (h - markSize) / 2

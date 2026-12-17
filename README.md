@@ -13,6 +13,7 @@
 </p>
 
 <p>
+  <a href="https://dive.makeup"><img src="https://img.shields.io/badge/Website-dive.makeup-2563EB?style=flat&labelColor=E8F3FF" alt="Website dive.makeup" /></a>
   <a href="https://github.com/web-casa/divemakeup/releases"><img src="https://img.shields.io/github/v/release/web-casa/divemakeup?style=flat&label=Release&labelColor=E8F3FF&color=2563EB" alt="Latest Release" /></a>
   <a href="https://github.com/web-casa/divemakeup/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/web-casa/divemakeup/ci.yml?branch=main&style=flat&label=CI&labelColor=E8F3FF&color=059669" alt="CI Status" /></a>
   <a href="./go.mod"><img src="https://img.shields.io/badge/Go-1.27.5%20%C2%B7%20CGO%3D0-0284C7?style=flat&labelColor=E8F3FF" alt="Go 1.27.5 CGO=0" /></a>
@@ -42,7 +43,7 @@ If you like the live screen-annotation and voice-guided desktop workflow pioneer
 | :--- | :--- | :--- |
 | **OS Support** | macOS 26+ only at launch | **macOS 14+ (`arm64`/`amd64`)**, **Windows 10/11 (`amd64`/`arm64`)**, **Linux Preview** |
 | **License & Source** | Closed-source companion inside ChatGPT | **100% Clean-Room Apache-2.0** pure Go + MyGo Native GPU |
-| **Models & Pricing** | Locked to ChatGPT Pro / Business Premium | **BYOK & Multi-Model** — Qwen Omni Realtime, Gemini, OpenAI/Anthropic-compat, L0–L3 Decision |
+| **Models & Pricing** | Locked to ChatGPT Pro / Business Premium | **3-Tier BYOK Models** — Realtime (Qwen Omni, Gemini Live, OpenAI Realtime, Custom), L1 Decision (Local/Gemini Decision 2/Cloudflare Clef/Flash), L3 Planner (DeepSeek, OpenAI, Claude, Ollama) |
 | **Default Permissions** | High-privilege desktop automation | **M1 Read-Only by Default** (zero OS write packages linked; explicit opt-in for M1.5 writes) |
 | **Agent Interop** | Closed runtime | **Official Go MCP SDK (`stdio`)** for Claude Desktop, Cursor &amp; Codex + SQLite WAL / VFS |
 
@@ -57,7 +58,7 @@ Most desktop AI agents either bundle a heavy browser shell or jump straight to b
 | **~30 MB Native GPU UI** | Built on `github.com/egoist/mygo` Signals API with zero Electron and zero WebView. Fast startup, true `Alpha == 0` transparent click-through overlays, and crisp HiDPI rendering. |
 | **Read-Only Tutor by Default** | The default `cmd/dive` UI binary compiles with **zero** OS write, broker, input-injection, or SQLite packages linked—enforced by CI AST allowlists across all 4 targets. |
 | **Millisecond Human Takeover** | Double-Esc, the LiveBar Stop button, or physically touching your mouse/keyboard immediately revokes active write leases, clears overlays, and lets `dive-supervisor` release held keys. |
-| **Open BYOK & MCP Harness** | Bring your own multimodal & decision models (Qwen Omni Realtime, Gemini Decision, OpenAI/Anthropic-compatible planners) and expose safe desktop tools to Claude Desktop, Cursor, or Codex via official Go MCP SDK (`stdio`). |
+| **Open BYOK, 8 Languages & MCP** | Configure 3-tier models (Realtime + L1 Decision + L3 General Planner like DeepSeek/Claude/Ollama) with OS Keychain isolation, auto-follow 8 OS languages (`zh`/`en`/`zh-TW`/`ja`/`de`/`ko`/`es`/`fr`), and connect Claude Desktop, Cursor, or Codex via official Go MCP SDK (`stdio`). |
 
 ---
 
@@ -121,9 +122,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_gates.sh
 
 # Build reproducible installers locally
-VERSION=0.2.4 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.2.4 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.2.4 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.2.5 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.2.5 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.2.5 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>

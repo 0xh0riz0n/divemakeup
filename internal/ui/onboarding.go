@@ -170,9 +170,9 @@ func renderOnboardingProgress(step control.OnboardingStep) {
 	})
 }
 
-func renderOnboardingHero(title, subtitle string, reduceFn func() bool) {
+func renderOnboardingHero(title, subtitle string, _ func() bool) {
 	ui.Column().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-		RenderGlacierOrb(54, nil, reduceFn)
+		ui.Image(iconBrandLogo).Style(s.Width(60), s.Height(60), s.NoShrink(true))
 		ui.Text(title).Style(onbHeroHeading)
 		ui.Text(subtitle).Style(onbHeroSub)
 	})

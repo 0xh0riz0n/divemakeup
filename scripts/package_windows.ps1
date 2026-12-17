@@ -107,8 +107,8 @@ try {
     $env:GOOS = "windows"
     $env:GOARCH = $Arch
 
-    $GuiLdFlags = "-s -w -H=windowsgui -X github.com/web-casa/divemakeup/internal/launcher.Version=$Version"
-    $CliLdFlags = "-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=$Version"
+    $GuiLdFlags = "-s -w -H=windowsgui -X github.com/web-casa/divemakeup/internal/launcher.Version=$Version -X github.com/web-casa/divemakeup/internal/ui.AppVersion=$Version"
+    $CliLdFlags = "-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=$Version -X github.com/web-casa/divemakeup/internal/ui.AppVersion=$Version"
 
     $AllBins = @("dive", "dive-approval", "dive-launcher", "dive-broker", "dive-supervisor", "dive-runtime", "dive-mcp")
     foreach ($bin in @("dive", "dive-approval", "dive-launcher")) {

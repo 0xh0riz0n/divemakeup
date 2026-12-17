@@ -14,15 +14,29 @@ const MaxSecretSize = 2560
 type SecretKey string
 
 const (
-	SecretKeyQwenAPIKey         SecretKey = "provider.qwen.api_key"
-	SecretKeyGeminiAPIKey       SecretKey = "provider.gemini.api_key"
-	SecretKeyGeminiResumeHandle SecretKey = "session.gemini.resume_handle"
+	SecretKeyQwenAPIKey           SecretKey = "provider.qwen.api_key"
+	SecretKeyGeminiAPIKey         SecretKey = "provider.gemini.api_key"
+	SecretKeyOpenAIAPIKey         SecretKey = "provider.openai.api_key"
+	SecretKeyCustomAPIKey         SecretKey = "provider.custom.api_key"
+	SecretKeyDecisionGeminiAPIKey SecretKey = "decision.gemini.api_key"
+	SecretKeyDecisionClefAPIKey   SecretKey = "decision.clef.api_key"
+	SecretKeyDecisionCustomAPIKey SecretKey = "decision.custom.api_key"
+	SecretKeyPlannerAPIKey        SecretKey = "planner.api_key"
+	SecretKeyGeminiResumeHandle   SecretKey = "session.gemini.resume_handle"
 )
 
-// Valid reports whether k belongs to the explicit M1 secret-key allowlist.
+// Valid reports whether k belongs to the explicit secret-key allowlist.
 func (k SecretKey) Valid() bool {
 	switch k {
-	case SecretKeyQwenAPIKey, SecretKeyGeminiAPIKey, SecretKeyGeminiResumeHandle:
+	case SecretKeyQwenAPIKey,
+		SecretKeyGeminiAPIKey,
+		SecretKeyOpenAIAPIKey,
+		SecretKeyCustomAPIKey,
+		SecretKeyDecisionGeminiAPIKey,
+		SecretKeyDecisionClefAPIKey,
+		SecretKeyDecisionCustomAPIKey,
+		SecretKeyPlannerAPIKey,
+		SecretKeyGeminiResumeHandle:
 		return true
 	default:
 		return false

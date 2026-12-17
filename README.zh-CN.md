@@ -13,6 +13,7 @@
 </p>
 
 <p>
+  <a href="https://dive.makeup"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-dive.makeup-2563EB?style=flat&labelColor=E8F3FF" alt="官网 dive.makeup" /></a>
   <a href="https://github.com/web-casa/divemakeup/releases"><img src="https://img.shields.io/github/v/release/web-casa/divemakeup?style=flat&label=Release&labelColor=E8F3FF&color=2563EB" alt="最新版本" /></a>
   <a href="https://github.com/web-casa/divemakeup/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/web-casa/divemakeup/ci.yml?branch=main&style=flat&label=CI&labelColor=E8F3FF&color=059669" alt="CI 状态" /></a>
   <a href="./go.mod"><img src="https://img.shields.io/badge/Go-1.27.5%20%C2%B7%20CGO%3D0-0284C7?style=flat&labelColor=E8F3FF" alt="Go 1.27.5 CGO=0" /></a>
@@ -42,7 +43,7 @@
 | :--- | :--- | :--- |
 | **系统支持** | 首发仅限 macOS 26+ | **macOS 14+ (`arm64`/`amd64`)**、**Windows 10/11 (`amd64`/`arm64`)**、**Linux Preview** |
 | **开源与架构** | ChatGPT 内嵌闭源客户端 | **100% 洁净室 Apache-2.0** 纯 Go + MyGo 原生 GPU（约 30 MB 内存） |
-| **模型与费用** | 绑定 ChatGPT Pro / Business Premium | **完全 BYOK 多模型** — 自由接入 Qwen Omni Realtime、Gemini、OpenAI/Anthropic 兼容与 L0–L3 决策模型 |
+| **模型与费用** | 绑定 ChatGPT Pro / Business Premium | **三层 BYOK 模型自由组合** — 实时对话（通义千问、Gemini Live、OpenAI Realtime、自定义）、决策模型（本地规则/Gemini Decision 2/Cloudflare Clef/Flash）、通用大模型（DeepSeek/OpenAI/Claude/Ollama） |
 | **默认权限边界** | 默认高权限桌面控制 | **M1 默认只读教学**（编译期零写入依赖，显式二次确认后按需开启 M1.5 受控执行） |
 | **开放 Agent 生态** | 封闭运行时 | 内置官方 **Go MCP SDK (`stdio`)**，直连 Claude Desktop / Cursor / Codex，自带 SQLite WAL 与沙盒 VFS |
 
@@ -57,7 +58,7 @@
 | **~30 MB 原生 GPU** | 基于 `github.com/egoist/mygo` Signals 响应式原生架构，零 Electron、零 WebView；秒级启动，支持真 `Alpha == 0` 透明点击穿透标注与高分屏清晰渲染。 |
 | **M1 默认只读隔离** | 默认界面 `cmd/dive` 在编译层面 **零链接** 任何系统写入、Broker、键鼠注入或 SQLite 依赖，由跨 4 大目标架构的 CI AST 白名单门禁持续把关。 |
 | **物理键鼠随时接管** | 双击 `Esc`、点击悬浮条“停止”按钮，或直接触碰物理鼠标/键盘，立即撤销当前执行租约、清空标注并由看门狗 `dive-supervisor` 兜底释放按住的按键，杜绝卡键。 |
-| **开放 BYOK 与 MCP** | 自由接入您自己的实时多模态与决策模型（Qwen Omni Realtime、Gemini Decision、OpenAI/Anthropic 兼容规划模型），并通过官方 Go MCP SDK（`stdio`）一键接入 Claude Desktop、Cursor 或 Codex。 |
+| **开放 BYOK、8 语言与 MCP** | 内置实时对话 / L1 决策模型 / L3 通用大模型（DeepSeek/Claude/Ollama）三层配置与一键连通性测试，支持 8 种语言及跟随系统语言自动切换，并通过官方 Go MCP SDK（`stdio`）一键接入 Claude Desktop、Cursor 或 Codex。 |
 
 ---
 
@@ -121,9 +122,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_gates.sh
 
 # 本地构建可复现桌面安装包
-VERSION=0.2.4 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.2.4 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.2.4 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.2.5 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.2.5 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.2.5 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>

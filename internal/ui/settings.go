@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -28,6 +29,16 @@ const (
 	TabVoice
 	TabPrivacyBudget
 	TabPracticeReplay
+	TabAbout
+)
+
+// ModelsSubTab selects which tier is shown inside Control Center -> Models & Keys.
+type ModelsSubTab int
+
+const (
+	ModelsSubRealtime ModelsSubTab = iota
+	ModelsSubDecision
+	ModelsSubPlanner
 )
 
 // DisplayChoice represents one live display presented for explicit opt-in in Control Center.
@@ -37,33 +48,111 @@ type DisplayChoice struct {
 	Primary bool
 }
 
+// CustomModelPreset describes one 1-click preset for the Custom Multimodal Model provider.
+type CustomModelPreset struct {
+	ID       string
+	Label    string
+	Protocol config.CustomProtocol
+	BaseURL  string
+	Model    string
+}
+
+// CustomModelPresets returns the 5 built-in quick presets for OpenAI/Anthropic-compatible endpoints.
+func CustomModelPresets(c Copy) []CustomModelPreset {
+	return []CustomModelPreset{
+		{ID: "openai", Label: "OpenAI", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-5.4"},
+		{ID: "claude", Label: "Claude", Protocol: config.CustomProtocolAnthropic, BaseURL: "https://api.anthropic.com/v1", Model: "claude-sonnet-4-6"},
+		{ID: "deepseek", Label: "DeepSeek", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
+		{ID: "openrouter", Label: "OpenRouter", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://openrouter.ai/api/v1", Model: "google/gemini-2.5-pro"},
+		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5vl:7b"},
+	}
+}
+
+// PlannerPresets returns 5 built-in presets for the independent L3 General Planner LLM.
+func PlannerPresets(c Copy) []CustomModelPreset {
+	return []CustomModelPreset{
+		{ID: "deepseek", Label: "DeepSeek", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
+		{ID: "deepseek_r1", Label: c.PresetDeepSeekR1Label, Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-reasoner"},
+		{ID: "openai", Label: "OpenAI", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-5.4"},
+		{ID: "claude", Label: "Claude", Protocol: config.CustomProtocolAnthropic, BaseURL: "https://api.anthropic.com/v1", Model: "claude-sonnet-4-6"},
+		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5:14b"},
+	}
+}
+
+// DecisionStructuredPresets returns 4 quick presets for fast L1/L2 OpenAI-compatible structured deciders.
+func DecisionStructuredPresets(c Copy) []CustomModelPreset {
+	return []CustomModelPreset{
+		{ID: "deepseek", Label: "DeepSeek", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
+		{ID: "opencode", Label: "OpenCode Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://opencode.ai/zen/go/v1", Model: "deepseek-v4.1-flash"},
+		{ID: "openrouter", Label: "OpenRouter", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://openrouter.ai/api/v1", Model: "nvidia/nemotron-3.5-decision-8b"},
+		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5:7b"},
+	}
+}
+
 // SettingsState holds reactive Signals for the 100% Native GPU Control Center (zero WebView).
 // API key drafts are strictly write-only: TextInput uses Password(true), Save copies into a
 // temporary []byte zeroed by config.ZeroBytes, and KeyDraft.Set("") immediately drops UI reference.
 type SettingsState struct {
-	Lang         *ui.Signal[Language]
+	Lang         *ui.Signal[Language] // Always concrete resolved language (zh/en/zh-TW/ja/de/ko/es/fr).
+	LangPref     *ui.Signal[Language] // User preference ("system" or one of the 8 concrete languages).
 	Theme        *ui.Signal[ThemeMode]
 	ActiveTab    *ui.Signal[SettingsTab]
+	ModelsSub    *ui.Signal[ModelsSubTab]
 	ReduceMotion *ui.Signal[bool]
 
+	// Tier 1: Realtime / Primary Tutor Model
 	Provider        *ui.Signal[string]
 	QwenRegion      *ui.Signal[string]
+	QwenModel       *ui.Signal[string]
 	WorkspaceID     *ui.Signal[string]
+	GeminiModel     *ui.Signal[string]
+	OpenAIModel     *ui.Signal[string]
+	CustomProtocol  *ui.Signal[string]
+	CustomBaseURL   *ui.Signal[string]
+	CustomModel     *ui.Signal[string]
 	KeyDraft        *ui.Signal[string]
 	KeyConfigured   *ui.Signal[bool]
-	Displays        *ui.Signal[*[]DisplayChoice]
-	ShareConfig     *ui.Signal[*config.ShareConfig]
-	MicEnabled      *ui.Signal[bool]
-	HandsFree       *ui.Signal[bool]
-	OutputRoute     *ui.Signal[string]
-	ToggleMaxSecs   *ui.Signal[string]
-	ProtectTerminal *ui.Signal[bool]
-	MaxSessionMin   *ui.Signal[string]
-	SoftCostUSD     *ui.Signal[string]
-	HardCostUSD     *ui.Signal[string]
-	FeedbackText    *ui.Signal[string]
-	FeedbackError   *ui.Signal[bool]
-	Saving          *ui.Signal[bool]
+	TestingConn     *ui.Signal[bool]
+	ConnResultText  *ui.Signal[string]
+	ConnResultError *ui.Signal[bool]
+
+	// Tier 2: L1 Decision Model
+	DecisionStrategy        *ui.Signal[string]
+	DecisionBackend         *ui.Signal[string]
+	DecisionGeminiModel     *ui.Signal[string]
+	DecisionClefAccountID   *ui.Signal[string]
+	DecisionClefModel       *ui.Signal[string]
+	DecisionStructuredURL   *ui.Signal[string]
+	DecisionStructuredModel *ui.Signal[string]
+	DecisionKeyDraft        *ui.Signal[string]
+	DecisionKeyConfigured   *ui.Signal[bool]
+	DecisionTesting         *ui.Signal[bool]
+	DecisionConnText        *ui.Signal[string]
+	DecisionConnError       *ui.Signal[bool]
+
+	// Tier 3: L3 General Planner LLM (DeepSeek / Claude / GPT / OpenRouter / Ollama)
+	PlannerEnabled       *ui.Signal[bool]
+	PlannerProtocol      *ui.Signal[string]
+	PlannerBaseURL       *ui.Signal[string]
+	PlannerModel         *ui.Signal[string]
+	PlannerKeyDraft      *ui.Signal[string]
+	PlannerKeyConfigured *ui.Signal[bool]
+	PlannerTesting       *ui.Signal[bool]
+	PlannerConnText      *ui.Signal[string]
+	PlannerConnError     *ui.Signal[bool]
+	Displays             *ui.Signal[*[]DisplayChoice]
+	ShareConfig          *ui.Signal[*config.ShareConfig]
+	MicEnabled           *ui.Signal[bool]
+	HandsFree            *ui.Signal[bool]
+	OutputRoute          *ui.Signal[string]
+	ToggleMaxSecs        *ui.Signal[string]
+	ProtectTerminal      *ui.Signal[bool]
+	MaxSessionMin        *ui.Signal[string]
+	SoftCostUSD          *ui.Signal[string]
+	HardCostUSD          *ui.Signal[string]
+	FeedbackText         *ui.Signal[string]
+	FeedbackError        *ui.Signal[bool]
+	Saving               *ui.Signal[bool]
 
 	// Live permissions & sandbox completion state surfaced cleanly inside Control Center tabs.
 	ScreenPermStatus   *ui.Signal[string]
@@ -72,69 +161,156 @@ type SettingsState struct {
 	PermStatusMsg      *ui.Signal[string]
 	CompletedSandboxes *ui.Signal[*[]string]
 
-	OnLangChange        func(lang Language)
-	OnThemeChange       func(mode ThemeMode)
-	OnSaveKey           func(key config.SecretKey, rawBytes []byte) error
-	OnClearKey          func(key config.SecretKey) error
-	OnProviderChanged   func(key config.SecretKey) bool
-	OnSaveConfig        func(cfg config.Config) error
-	OnOpenScreenSetting func()
-	OnOpenMicSetting    func()
-	OnRecheckPerms      func()
-	OnRestartAfterTCC   func()
-	OnRunSandbox        func(sandboxID string)
-	OnOpenReplay        func()
-	OnClose             func()
-	OnContext           func(ctx *ui.Context)
+	OnLangChange             func(lang Language)
+	OnLangPrefChange         func(pref Language)
+	OnThemeChange            func(mode ThemeMode)
+	OnShowLiveBar            func()
+	OnSaveKey                func(key config.SecretKey, rawBytes []byte) error
+	OnClearKey               func(key config.SecretKey) error
+	OnProviderChanged        func(key config.SecretKey) bool
+	OnTestConnection         func(cfg config.Config, draftKey []byte) (time.Duration, error)
+	OnTestDecisionConnection func(cfg config.Config, draftKey []byte) (time.Duration, error)
+	OnTestPlannerConnection  func(cfg config.Config, draftKey []byte) (time.Duration, error)
+	OnSaveConfig             func(cfg config.Config) error
+	OnOpenScreenSetting      func()
+	OnOpenMicSetting         func()
+	OnRecheckPerms           func()
+	OnRestartAfterTCC        func()
+	OnRunSandbox             func(sandboxID string)
+	OnOpenReplay             func()
+	OnOpenURL                func(url string)
+	OnClose                  func()
+	OnContext                func(ctx *ui.Context)
 
 	baseCfg        config.Config
 	displaysEdited bool
 	saveGen        atomic.Uint64
 	syncGen        atomic.Uint64
+	probeGen       atomic.Uint64
+	decProbeGen    atomic.Uint64
+	planProbeGen   atomic.Uint64
 }
 
 // NewSettingsState initializes SettingsState from initialCfg sharing langSig.
 func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, keyConfigured bool, displays []DisplayChoice) *SettingsState {
+	langPref := NormalizeLanguagePref(initialCfg.UI.Language)
 	if langSig == nil {
-		langSig = ui.NewSignal(NormalizeLanguage(initialCfg.UI.Language))
+		langSig = ui.NewSignal(ResolveEffectiveLanguage(langPref))
 	}
 	cfg := initialCfg.Clone()
 	route := string(cfg.Audio.OutputRoute)
 	if route == "" {
 		route = string(config.AudioRouteUnknown)
 	}
+	qwenModel := strings.TrimSpace(cfg.Provider.QwenModel)
+	if qwenModel == "" {
+		qwenModel = config.DefaultQwenModel
+	}
+	geminiModel := strings.TrimSpace(cfg.Provider.GeminiModel)
+	if geminiModel == "" {
+		geminiModel = config.DefaultGeminiModel
+	}
+	openaiModel := strings.TrimSpace(cfg.Provider.OpenAIModel)
+	if openaiModel == "" {
+		openaiModel = config.DefaultOpenAIModel
+	}
+	customProto := string(cfg.Provider.EffectiveCustomProtocol())
+	customURL := strings.TrimSpace(cfg.Provider.CustomBaseURL)
+	if customURL == "" {
+		customURL = config.DefaultCustomBaseURL
+	}
+	customModel := strings.TrimSpace(cfg.Provider.CustomModel)
+	if customModel == "" {
+		customModel = config.DefaultCustomModel
+	}
+	decGeminiModel := strings.TrimSpace(cfg.Decision.GeminiModel)
+	if decGeminiModel == "" {
+		decGeminiModel = config.DefaultDecisionGeminiModel
+	}
+	decClefModel := strings.TrimSpace(cfg.Decision.ClefModel)
+	if decClefModel == "" {
+		decClefModel = config.DefaultDecisionClefModel
+	}
+	decStructURL := strings.TrimSpace(cfg.Decision.StructuredURL)
+	if decStructURL == "" {
+		decStructURL = config.DefaultDecisionStructuredURL
+	}
+	decStructModel := strings.TrimSpace(cfg.Decision.StructuredModel)
+	if decStructModel == "" {
+		decStructModel = config.DefaultDecisionStructuredModel
+	}
+	planURL := strings.TrimSpace(cfg.Planner.BaseURL)
+	if planURL == "" {
+		planURL = config.DefaultPlannerBaseURL
+	}
+	planModel := strings.TrimSpace(cfg.Planner.Model)
+	if planModel == "" {
+		planModel = config.DefaultPlannerModel
+	}
 	dispCopy := append([]DisplayChoice(nil), displays...)
 	shareCopy := cfg.Share
 	emptySB := []string{}
 	return &SettingsState{
-		Lang:               langSig,
-		Theme:              ui.NewSignal(NormalizeThemeMode(cfg.UI.Theme)),
-		ActiveTab:          ui.NewSignal(TabModels),
-		Provider:           ui.NewSignal(string(cfg.Provider.Active)),
-		QwenRegion:         ui.NewSignal(string(cfg.Provider.QwenRegion)),
-		WorkspaceID:        ui.NewSignal(cfg.Provider.WorkspaceID),
-		KeyDraft:           ui.NewSignal(""),
-		KeyConfigured:      ui.NewSignal(keyConfigured),
-		Displays:           ui.NewSignal(&dispCopy),
-		ShareConfig:        ui.NewSignal(&shareCopy),
-		MicEnabled:         ui.NewSignal(cfg.Audio.MicEnabled),
-		HandsFree:          ui.NewSignal(false), // Disabled until M2.5 continuous capture wiring.
-		OutputRoute:        ui.NewSignal(route),
-		ToggleMaxSecs:      ui.NewSignal(strconv.Itoa(cfg.Audio.MaxTogglePTTDurationSec)),
-		ProtectTerminal:    ui.NewSignal(cfg.Privacy.ProtectTerminals),
-		MaxSessionMin:      ui.NewSignal(strconv.Itoa(cfg.Budget.MaxSessionMinutes)),
-		SoftCostUSD:        ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.SoftCostWarningUSD)),
-		HardCostUSD:        ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.HardCostLimitUSD)),
-		ReduceMotion:       ui.NewSignal(cfg.UI.ReduceMotion),
-		FeedbackText:       ui.NewSignal(""),
-		FeedbackError:      ui.NewSignal(false),
-		Saving:             ui.NewSignal(false),
-		ScreenPermStatus:   ui.NewSignal("unknown"),
-		MicPermStatus:      ui.NewSignal("unknown"),
-		ShowRestartButton:  ui.NewSignal(false),
-		PermStatusMsg:      ui.NewSignal(""),
-		CompletedSandboxes: ui.NewSignal(&emptySB),
-		baseCfg:            cfg,
+		Lang:                    langSig,
+		LangPref:                ui.NewSignal(langPref),
+		Theme:                   ui.NewSignal(NormalizeThemeMode(cfg.UI.Theme)),
+		ActiveTab:               ui.NewSignal(TabModels),
+		ModelsSub:               ui.NewSignal(ModelsSubRealtime),
+		Provider:                ui.NewSignal(string(cfg.Provider.Active)),
+		QwenRegion:              ui.NewSignal(string(cfg.Provider.QwenRegion)),
+		QwenModel:               ui.NewSignal(qwenModel),
+		WorkspaceID:             ui.NewSignal(cfg.Provider.WorkspaceID),
+		GeminiModel:             ui.NewSignal(geminiModel),
+		OpenAIModel:             ui.NewSignal(openaiModel),
+		CustomProtocol:          ui.NewSignal(customProto),
+		CustomBaseURL:           ui.NewSignal(customURL),
+		CustomModel:             ui.NewSignal(customModel),
+		KeyDraft:                ui.NewSignal(""),
+		KeyConfigured:           ui.NewSignal(keyConfigured),
+		TestingConn:             ui.NewSignal(false),
+		ConnResultText:          ui.NewSignal(""),
+		ConnResultError:         ui.NewSignal(false),
+		DecisionStrategy:        ui.NewSignal(string(cfg.Decision.EffectiveStrategy())),
+		DecisionBackend:         ui.NewSignal(string(cfg.Decision.EffectiveBackend())),
+		DecisionGeminiModel:     ui.NewSignal(decGeminiModel),
+		DecisionClefAccountID:   ui.NewSignal(cfg.Decision.ClefAccountID),
+		DecisionClefModel:       ui.NewSignal(decClefModel),
+		DecisionStructuredURL:   ui.NewSignal(decStructURL),
+		DecisionStructuredModel: ui.NewSignal(decStructModel),
+		DecisionKeyDraft:        ui.NewSignal(""),
+		DecisionKeyConfigured:   ui.NewSignal(false),
+		DecisionTesting:         ui.NewSignal(false),
+		DecisionConnText:        ui.NewSignal(""),
+		DecisionConnError:       ui.NewSignal(false),
+		PlannerEnabled:          ui.NewSignal(cfg.Planner.Enabled),
+		PlannerProtocol:         ui.NewSignal(string(cfg.Planner.EffectiveProtocol())),
+		PlannerBaseURL:          ui.NewSignal(planURL),
+		PlannerModel:            ui.NewSignal(planModel),
+		PlannerKeyDraft:         ui.NewSignal(""),
+		PlannerKeyConfigured:    ui.NewSignal(false),
+		PlannerTesting:          ui.NewSignal(false),
+		PlannerConnText:         ui.NewSignal(""),
+		PlannerConnError:        ui.NewSignal(false),
+		Displays:                ui.NewSignal(&dispCopy),
+		ShareConfig:             ui.NewSignal(&shareCopy),
+		MicEnabled:              ui.NewSignal(cfg.Audio.MicEnabled),
+		HandsFree:               ui.NewSignal(false), // Disabled until M2.5 continuous capture wiring.
+		OutputRoute:             ui.NewSignal(route),
+		ToggleMaxSecs:           ui.NewSignal(strconv.Itoa(cfg.Audio.MaxTogglePTTDurationSec)),
+		ProtectTerminal:         ui.NewSignal(cfg.Privacy.ProtectTerminals),
+		MaxSessionMin:           ui.NewSignal(strconv.Itoa(cfg.Budget.MaxSessionMinutes)),
+		SoftCostUSD:             ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.SoftCostWarningUSD)),
+		HardCostUSD:             ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.HardCostLimitUSD)),
+		ReduceMotion:            ui.NewSignal(cfg.UI.ReduceMotion),
+		FeedbackText:            ui.NewSignal(""),
+		FeedbackError:           ui.NewSignal(false),
+		Saving:                  ui.NewSignal(false),
+		ScreenPermStatus:        ui.NewSignal("unknown"),
+		MicPermStatus:           ui.NewSignal("unknown"),
+		ShowRestartButton:       ui.NewSignal(false),
+		PermStatusMsg:           ui.NewSignal(""),
+		CompletedSandboxes:      ui.NewSignal(&emptySB),
+		baseCfg:                 cfg,
 	}
 }
 
@@ -156,10 +332,19 @@ func (st *SettingsState) SetCompletedSandboxes(ids []string) {
 // ClearDraft immediately clears any unsaved API key draft and transient feedback on close/hide.
 func (st *SettingsState) ClearDraft() {
 	st.KeyDraft.Set("")
+	if st.DecisionKeyDraft != nil {
+		st.DecisionKeyDraft.Set("")
+	}
+	if st.PlannerKeyDraft != nil {
+		st.PlannerKeyDraft.Set("")
+	}
 	st.FeedbackText.Set("")
 	if st.FeedbackError != nil {
 		st.FeedbackError.Set(false)
 	}
+	st.setConnResult("", false)
+	st.setDecisionConnResult("", false)
+	st.setPlannerConnResult("", false)
 }
 
 func (st *SettingsState) setFeedback(msg string, isErr bool) {
@@ -169,20 +354,168 @@ func (st *SettingsState) setFeedback(msg string, isErr bool) {
 	st.FeedbackText.Set(msg)
 }
 
+func (st *SettingsState) setConnResult(msg string, isErr bool) {
+	if st.ConnResultError != nil {
+		st.ConnResultError.Set(isErr)
+	}
+	if st.ConnResultText != nil {
+		st.ConnResultText.Set(msg)
+	}
+}
+
+func (st *SettingsState) setDecisionConnResult(msg string, isErr bool) {
+	if st.DecisionConnError != nil {
+		st.DecisionConnError.Set(isErr)
+	}
+	if st.DecisionConnText != nil {
+		st.DecisionConnText.Set(msg)
+	}
+}
+
+func (st *SettingsState) setPlannerConnResult(msg string, isErr bool) {
+	if st.PlannerConnError != nil {
+		st.PlannerConnError.Set(isErr)
+	}
+	if st.PlannerConnText != nil {
+		st.PlannerConnText.Set(msg)
+	}
+}
+
 // SyncFromConfig refreshes SettingsState from the latest authoritative SessionCore config on open
 // so background fields like UI.OnboardingCompleted are never overwritten by a stale baseCfg.
 func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 	clean := cfg.Clone()
 	st.baseCfg = clean
 	st.displaysEdited = false
+	if st.LangPref != nil {
+		st.LangPref.Set(NormalizeLanguagePref(clean.UI.Language))
+	}
 	if st.Theme != nil {
 		st.Theme.Set(NormalizeThemeMode(clean.UI.Theme))
 	}
 	st.Provider.Set(string(clean.Provider.Active))
 	st.QwenRegion.Set(string(clean.Provider.QwenRegion))
+	if st.QwenModel != nil {
+		m := strings.TrimSpace(clean.Provider.QwenModel)
+		if m == "" {
+			m = config.DefaultQwenModel
+		}
+		st.QwenModel.Set(m)
+	}
 	st.WorkspaceID.Set(clean.Provider.WorkspaceID)
+	if st.GeminiModel != nil {
+		m := strings.TrimSpace(clean.Provider.GeminiModel)
+		if m == "" {
+			m = config.DefaultGeminiModel
+		}
+		st.GeminiModel.Set(m)
+	}
+	if st.OpenAIModel != nil {
+		m := strings.TrimSpace(clean.Provider.OpenAIModel)
+		if m == "" {
+			m = config.DefaultOpenAIModel
+		}
+		st.OpenAIModel.Set(m)
+	}
+	if st.CustomProtocol != nil {
+		st.CustomProtocol.Set(string(clean.Provider.EffectiveCustomProtocol()))
+	}
+	if st.CustomBaseURL != nil {
+		u := strings.TrimSpace(clean.Provider.CustomBaseURL)
+		if u == "" {
+			u = config.DefaultCustomBaseURL
+		}
+		st.CustomBaseURL.Set(u)
+	}
+	if st.CustomModel != nil {
+		m := strings.TrimSpace(clean.Provider.CustomModel)
+		if m == "" {
+			m = config.DefaultCustomModel
+		}
+		st.CustomModel.Set(m)
+	}
 	st.KeyDraft.Set("")
 	st.KeyConfigured.Set(keyConfigured)
+	st.setConnResult("", false)
+
+	// Sync L1 Decision Model & L3 General Planner fields
+	if st.DecisionStrategy != nil {
+		st.DecisionStrategy.Set(string(clean.Decision.EffectiveStrategy()))
+	}
+	if st.DecisionBackend != nil {
+		st.DecisionBackend.Set(string(clean.Decision.EffectiveBackend()))
+	}
+	if st.DecisionGeminiModel != nil {
+		m := strings.TrimSpace(clean.Decision.GeminiModel)
+		if m == "" {
+			m = config.DefaultDecisionGeminiModel
+		}
+		st.DecisionGeminiModel.Set(m)
+	}
+	if st.DecisionClefAccountID != nil {
+		st.DecisionClefAccountID.Set(clean.Decision.ClefAccountID)
+	}
+	if st.DecisionClefModel != nil {
+		m := strings.TrimSpace(clean.Decision.ClefModel)
+		if m == "" {
+			m = config.DefaultDecisionClefModel
+		}
+		st.DecisionClefModel.Set(m)
+	}
+	if st.DecisionStructuredURL != nil {
+		u := strings.TrimSpace(clean.Decision.StructuredURL)
+		if u == "" {
+			u = config.DefaultDecisionStructuredURL
+		}
+		st.DecisionStructuredURL.Set(u)
+	}
+	if st.DecisionStructuredModel != nil {
+		m := strings.TrimSpace(clean.Decision.StructuredModel)
+		if m == "" {
+			m = config.DefaultDecisionStructuredModel
+		}
+		st.DecisionStructuredModel.Set(m)
+	}
+	if st.DecisionKeyDraft != nil {
+		st.DecisionKeyDraft.Set("")
+	}
+	if st.DecisionKeyConfigured != nil && st.OnProviderChanged != nil {
+		sk := clean.Decision.ActiveSecretKey()
+		configured := sk != "" && st.OnProviderChanged(sk)
+		if !configured && clean.Decision.EffectiveBackend() == config.DecisionBackendGemini {
+			configured = st.OnProviderChanged(config.SecretKeyGeminiAPIKey)
+		}
+		st.DecisionKeyConfigured.Set(configured)
+	}
+	st.setDecisionConnResult("", false)
+
+	if st.PlannerEnabled != nil {
+		st.PlannerEnabled.Set(clean.Planner.Enabled)
+	}
+	if st.PlannerProtocol != nil {
+		st.PlannerProtocol.Set(string(clean.Planner.EffectiveProtocol()))
+	}
+	if st.PlannerBaseURL != nil {
+		u := strings.TrimSpace(clean.Planner.BaseURL)
+		if u == "" {
+			u = config.DefaultPlannerBaseURL
+		}
+		st.PlannerBaseURL.Set(u)
+	}
+	if st.PlannerModel != nil {
+		m := strings.TrimSpace(clean.Planner.Model)
+		if m == "" {
+			m = config.DefaultPlannerModel
+		}
+		st.PlannerModel.Set(m)
+	}
+	if st.PlannerKeyDraft != nil {
+		st.PlannerKeyDraft.Set("")
+	}
+	if st.PlannerKeyConfigured != nil && st.OnProviderChanged != nil {
+		st.PlannerKeyConfigured.Set(st.OnProviderChanged(config.SecretKeyPlannerAPIKey))
+	}
+	st.setPlannerConnResult("", false)
 	shareCopy := clean.Share
 	st.ShareConfig.Set(&shareCopy)
 	st.MicEnabled.Set(clean.Audio.MicEnabled)
@@ -238,9 +571,95 @@ func (st *SettingsState) ActiveSecretKey() config.SecretKey {
 		return config.SecretKeyQwenAPIKey
 	case config.ProviderGemini:
 		return config.SecretKeyGeminiAPIKey
+	case config.ProviderOpenAI:
+		return config.SecretKeyOpenAIAPIKey
+	case config.ProviderCustom:
+		return config.SecretKeyCustomAPIKey
 	default:
 		return ""
 	}
+}
+
+// ActiveDecisionSecretKey returns the OS Keychain slot for the selected L1 Decision backend.
+func (st *SettingsState) ActiveDecisionSecretKey() config.SecretKey {
+	if st.DecisionBackend == nil {
+		return ""
+	}
+	switch config.DecisionBackend(st.DecisionBackend.Get()) {
+	case config.DecisionBackendGemini:
+		return config.SecretKeyDecisionGeminiAPIKey
+	case config.DecisionBackendClef:
+		return config.SecretKeyDecisionClefAPIKey
+	case config.DecisionBackendStructured:
+		return config.SecretKeyDecisionCustomAPIKey
+	default:
+		return ""
+	}
+}
+
+// ApplyCustomPreset fills CustomProtocol, CustomBaseURL, and CustomModel from a quick preset.
+func (st *SettingsState) ApplyCustomPreset(p CustomModelPreset) {
+	if st.CustomProtocol != nil {
+		st.CustomProtocol.Set(string(p.Protocol))
+	}
+	if st.CustomBaseURL != nil {
+		st.CustomBaseURL.Set(p.BaseURL)
+	}
+	if st.CustomModel != nil {
+		st.CustomModel.Set(p.Model)
+	}
+	st.setConnResult("", false)
+}
+
+// ApplyDecisionStructuredPreset fills DecisionStructuredURL and DecisionStructuredModel from a quick preset.
+func (st *SettingsState) ApplyDecisionStructuredPreset(p CustomModelPreset) {
+	if st.DecisionStructuredURL != nil {
+		st.DecisionStructuredURL.Set(p.BaseURL)
+	}
+	if st.DecisionStructuredModel != nil {
+		st.DecisionStructuredModel.Set(p.Model)
+	}
+	st.setDecisionConnResult("", false)
+}
+
+// ApplyPlannerPreset fills PlannerProtocol, PlannerBaseURL, and PlannerModel from a quick preset.
+func (st *SettingsState) ApplyPlannerPreset(p CustomModelPreset) {
+	if st.PlannerProtocol != nil {
+		st.PlannerProtocol.Set(string(p.Protocol))
+	}
+	if st.PlannerBaseURL != nil {
+		st.PlannerBaseURL.Set(p.BaseURL)
+	}
+	if st.PlannerModel != nil {
+		st.PlannerModel.Set(p.Model)
+	}
+	st.setPlannerConnResult("", false)
+}
+
+func (st *SettingsState) saveDraftSecret(sk config.SecretKey, draftSig *ui.Signal[string], configuredSig *ui.Signal[bool]) error {
+	c := copyFor(st.Lang.Get())
+	if draftSig == nil {
+		return nil
+	}
+	raw := []byte(strings.TrimSpace(draftSig.Get()))
+	draftSig.Set("")
+	defer config.ZeroBytes(raw)
+
+	if sk == "" || len(raw) == 0 {
+		st.setFeedback(c.SettingsKeyEmpty, true)
+		return nil
+	}
+	if st.OnSaveKey != nil {
+		if err := st.OnSaveKey(sk, raw); err != nil {
+			st.setFeedback(localizedSettingsError(st.Lang.Get(), err), true)
+			return err
+		}
+	}
+	if configuredSig != nil {
+		configuredSig.Set(true)
+	}
+	st.setFeedback(c.SettingsKeySaved, false)
+	return nil
 }
 
 // ToggleDisplay updates ShareConfig strictly through config.ApplyDisplaySelection so nil
@@ -289,7 +708,60 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	cfg := st.baseCfg.Clone()
 	cfg.Provider.Active = config.ProviderID(strings.TrimSpace(st.Provider.Get()))
 	cfg.Provider.QwenRegion = config.QwenRegion(strings.TrimSpace(st.QwenRegion.Get()))
+	if st.QwenModel != nil {
+		cfg.Provider.QwenModel = strings.TrimSpace(st.QwenModel.Get())
+	}
 	cfg.Provider.WorkspaceID = strings.TrimSpace(st.WorkspaceID.Get())
+	if st.GeminiModel != nil {
+		cfg.Provider.GeminiModel = strings.TrimSpace(st.GeminiModel.Get())
+	}
+	if st.OpenAIModel != nil {
+		cfg.Provider.OpenAIModel = strings.TrimSpace(st.OpenAIModel.Get())
+	}
+	if st.CustomProtocol != nil {
+		cfg.Provider.CustomProtocol = config.CustomProtocol(strings.TrimSpace(st.CustomProtocol.Get()))
+	}
+	if st.CustomBaseURL != nil {
+		cfg.Provider.CustomBaseURL = strings.TrimSpace(st.CustomBaseURL.Get())
+	}
+	if st.CustomModel != nil {
+		cfg.Provider.CustomModel = strings.TrimSpace(st.CustomModel.Get())
+	}
+
+	if st.DecisionStrategy != nil {
+		cfg.Decision.Strategy = config.DecisionStrategy(strings.TrimSpace(st.DecisionStrategy.Get()))
+	}
+	if st.DecisionBackend != nil {
+		cfg.Decision.Backend = config.DecisionBackend(strings.TrimSpace(st.DecisionBackend.Get()))
+	}
+	if st.DecisionGeminiModel != nil {
+		cfg.Decision.GeminiModel = strings.TrimSpace(st.DecisionGeminiModel.Get())
+	}
+	if st.DecisionClefAccountID != nil {
+		cfg.Decision.ClefAccountID = strings.TrimSpace(st.DecisionClefAccountID.Get())
+	}
+	if st.DecisionClefModel != nil {
+		cfg.Decision.ClefModel = strings.TrimSpace(st.DecisionClefModel.Get())
+	}
+	if st.DecisionStructuredURL != nil {
+		cfg.Decision.StructuredURL = strings.TrimSpace(st.DecisionStructuredURL.Get())
+	}
+	if st.DecisionStructuredModel != nil {
+		cfg.Decision.StructuredModel = strings.TrimSpace(st.DecisionStructuredModel.Get())
+	}
+
+	if st.PlannerEnabled != nil {
+		cfg.Planner.Enabled = st.PlannerEnabled.Get()
+	}
+	if st.PlannerProtocol != nil {
+		cfg.Planner.Protocol = config.CustomProtocol(strings.TrimSpace(st.PlannerProtocol.Get()))
+	}
+	if st.PlannerBaseURL != nil {
+		cfg.Planner.BaseURL = strings.TrimSpace(st.PlannerBaseURL.Get())
+	}
+	if st.PlannerModel != nil {
+		cfg.Planner.Model = strings.TrimSpace(st.PlannerModel.Get())
+	}
 
 	share := st.currentShareConfig()
 	if share.AuthorizedDisplayIDs == nil && (st.displaysEdited || share.DefaultShareMode != domain.ShareFollowActive) {
@@ -326,7 +798,11 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	}
 	cfg.Budget.HardCostLimitUSD = hard
 
-	cfg.UI.Language = string(st.Lang.Get())
+	if st.LangPref != nil {
+		cfg.UI.Language = string(NormalizeLanguagePref(string(st.LangPref.Get())))
+	} else {
+		cfg.UI.Language = string(st.Lang.Get())
+	}
 	if st.Theme != nil {
 		cfg.UI.Theme = string(NormalizeThemeMode(string(st.Theme.Get())))
 	}
@@ -342,37 +818,69 @@ func localizedSettingsError(lang Language, err error) string {
 		return ""
 	}
 	msg := strings.ToLower(err.Error())
-	if lang == LangEN {
+	if lang == LangZH || lang == LangZHTW {
 		switch {
 		case strings.Contains(msg, "workspace_id"):
-			return "Workspace ID may contain only letters, digits, and hyphens, or stay empty."
+			return "工作区 ID 仅支持字母、数字与短横线，或留空使用默认服务。"
 		case strings.Contains(msg, "qwen region"):
-			return "Selected region is unsupported for Qwen Realtime — choose China or Global."
+			return "所选区域暂不支持当前实时模型，请选择「中国内地」或「国际 / 新加坡」。"
+		case strings.Contains(msg, "plain http://"):
+			return "远程自定义模型必须使用 https://；仅本机 Ollama/LM Studio (127.0.0.1/localhost) 允许 http://。"
+		case strings.Contains(msg, "clef_account_id"):
+			return "请填写有效的 Cloudflare Account ID（仅限字母、数字、短横线或下划线）。"
+		case strings.Contains(msg, "custom_base_url") || strings.Contains(msg, "planner.base_url") || strings.Contains(msg, "structured_base_url"):
+			return "请输入合法的接口地址 (Base URL)。"
+		case strings.Contains(msg, "custom_model") || strings.Contains(msg, "qwen_model") || strings.Contains(msg, "gemini_model") || strings.Contains(msg, "openai_model"):
+			return "请输入有效的模型版本 ID。"
+		case strings.Contains(msg, "secret not found") || strings.Contains(msg, "empty api key"):
+			return "请先输入或保存 API 密钥后再测试。"
+		case strings.Contains(msg, "unauthorized") || strings.Contains(msg, "401") || strings.Contains(msg, "403"):
+			return "鉴权失败 (401/403)，请检查 API 密钥与权限。"
+		case strings.Contains(msg, "404"):
+			return "接口地址或模型不存在 (404)，请核对 Base URL 与模型 ID。"
+		case strings.Contains(msg, "429"):
+			return "上游限流或额度不足 (429)，请稍后再试。"
 		case strings.Contains(msg, "max_toggle_ptt"):
-			return "Max voice clip length must be between 5 and 120 seconds."
+			return "单次语音上限需在 5 到 120 秒之间。"
 		case strings.Contains(msg, "max_session_minutes"):
-			return "Max session duration must be between 1 and 480 minutes."
+			return "最长会话时长需在 1 到 480 分钟之间。"
 		case strings.Contains(msg, "soft_cost"):
-			return "Cost warning threshold cannot exceed the hard limit."
+			return "提醒阈值不能高于费用上限。"
 		case strings.Contains(msg, "secret store") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential"):
-			return "OS credential store is locked — unlock Keychain / Credential Manager and retry."
+			return "系统凭据库已锁定或不可用，请解锁钥匙串后重试。"
 		default:
 			return err.Error()
 		}
 	}
 	switch {
 	case strings.Contains(msg, "workspace_id"):
-		return "工作区 ID 仅支持字母、数字与短横线，或留空使用默认服务。"
+		return "Workspace ID may contain only letters, digits, and hyphens, or stay empty."
 	case strings.Contains(msg, "qwen region"):
-		return "所选区域暂不支持当前实时模型，请选择「中国内地」或「国际 / 新加坡」。"
+		return "Selected region is unsupported for Qwen Realtime — choose China or Global."
+	case strings.Contains(msg, "plain http://"):
+		return "Remote endpoints must use https://; http:// is allowed only for local localhost/127.0.0.1."
+	case strings.Contains(msg, "clef_account_id"):
+		return "Enter a valid Cloudflare Account ID."
+	case strings.Contains(msg, "custom_base_url") || strings.Contains(msg, "planner.base_url") || strings.Contains(msg, "structured_base_url"):
+		return "Enter a valid Base URL (https://... or http://127.0.0.1:...)."
+	case strings.Contains(msg, "custom_model") || strings.Contains(msg, "qwen_model") || strings.Contains(msg, "gemini_model") || strings.Contains(msg, "openai_model"):
+		return "Enter a valid model version ID."
+	case strings.Contains(msg, "secret not found") || strings.Contains(msg, "empty api key"):
+		return "Enter or save an API key first."
+	case strings.Contains(msg, "unauthorized") || strings.Contains(msg, "401") || strings.Contains(msg, "403"):
+		return "Authentication rejected (401/403) — check your API key."
+	case strings.Contains(msg, "404"):
+		return "Endpoint or model not found (404) — verify Base URL and Model ID."
+	case strings.Contains(msg, "429"):
+		return "Upstream rate-limited (429) — retry shortly."
 	case strings.Contains(msg, "max_toggle_ptt"):
-		return "单次语音上限需在 5 到 120 秒之间。"
+		return "Max voice clip length must be between 5 and 120 seconds."
 	case strings.Contains(msg, "max_session_minutes"):
-		return "最长会话时长需在 1 到 480 分钟之间。"
+		return "Max session duration must be between 1 and 480 minutes."
 	case strings.Contains(msg, "soft_cost"):
-		return "提醒阈值不能高于费用上限。"
+		return "Cost warning threshold cannot exceed the hard limit."
 	case strings.Contains(msg, "secret store") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential"):
-		return "系统凭据库已锁定或不可用，请解锁钥匙串后重试。"
+		return "OS credential store is locked — unlock Keychain / Credential Manager and retry."
 	default:
 		return err.Error()
 	}
@@ -423,7 +931,7 @@ var (
 	ccContentInner = s.Of(
 		s.Width(s.Fill),
 		s.Padding(s.Pad(24, 28, 24, 28)),
-		s.Gap(18),
+		s.Gap(16),
 	)
 	ccFooter = s.Of(
 		s.Width(s.Fill),
@@ -492,6 +1000,43 @@ func renderSegmentedControl(options []struct{ Value, Label string }, activeVal s
 	})
 }
 
+func renderCompactChip(label string, selected bool, onClick func()) {
+	chipStyle := s.Of(
+		s.Padding(s.Pad(5, 11)),
+		s.Radius(8),
+		s.Cursor(s.CursorPointer),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+	)
+	txtCol := tokInkSecondary
+	txtWt := s.Medium
+	if selected {
+		chipStyle = s.Of(
+			chipStyle,
+			s.Background(tokAccentSoft),
+			s.BorderWidth(1),
+			s.BorderColor(tokAccent),
+		)
+		txtCol = tokAccentInk
+		txtWt = s.Semibold
+	} else {
+		chipStyle = s.Of(
+			chipStyle,
+			s.Background(tokSurfaceSubtle),
+			s.BorderWidth(1),
+			s.BorderColor(tokBorder),
+			s.Hover(s.Background(tokSurfaceHover)),
+		)
+	}
+	ui.Row().Style(chipStyle).Label(label).OnClick(func() {
+		if onClick != nil {
+			onClick()
+		}
+	}).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(txtWt), s.TextColor(txtCol), s.NoWrap(true))
+	})
+}
+
 func permStatusTone(raw string) statusTone {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "granted", "not_required":
@@ -520,7 +1065,6 @@ func parseResolutionToken(tok string) (string, bool) {
 func splitDisplayMeta(choice DisplayChoice, c Copy) (name, meta string) {
 	lbl := strings.TrimSpace(choice.Label)
 	var res string
-	// Strip parenthesized tags (e.g. "(Primary)" or "(2560x1600)"), preserving resolution if present.
 	if idx := strings.LastIndex(lbl, "("); idx > 0 && strings.HasSuffix(lbl, ")") {
 		inner := strings.TrimSpace(lbl[idx+1 : len(lbl)-1])
 		if parsed, ok := parseResolutionToken(inner); ok {
@@ -528,7 +1072,6 @@ func splitDisplayMeta(choice DisplayChoice, c Copy) (name, meta string) {
 		}
 		lbl = strings.TrimSpace(lbl[:idx])
 	}
-	// Extract trailing or embedded WxH resolution token cleanly from display name.
 	if fields := strings.Fields(lbl); len(fields) >= 2 {
 		kept := make([]string, 0, len(fields))
 		for _, f := range fields {
@@ -580,25 +1123,52 @@ func RenderSettings(state *SettingsState) {
 		state.OnContext(ctx)
 	}
 
-	// Refresh KeyConfigured and clear stale draft/feedback whenever selected Provider changes.
+	// Refresh KeyConfigured and clear stale draft/feedback/probe whenever selected Provider or DecisionBackend changes.
 	ui.Watch(state.Provider.Get, func(_, _ string) {
 		state.KeyDraft.Set("")
 		state.setFeedback("", false)
+		state.setConnResult("", false)
 		if state.OnProviderChanged != nil {
 			state.KeyConfigured.Set(state.OnProviderChanged(state.ActiveSecretKey()))
 		}
 	})
+	if state.DecisionBackend != nil {
+		ui.Watch(state.DecisionBackend.Get, func(_, _ string) {
+			if state.DecisionKeyDraft != nil {
+				state.DecisionKeyDraft.Set("")
+			}
+			state.setDecisionConnResult("", false)
+			if state.DecisionKeyConfigured != nil && state.OnProviderChanged != nil {
+				sk := state.ActiveDecisionSecretKey()
+				configured := sk != "" && state.OnProviderChanged(sk)
+				if !configured && config.DecisionBackend(state.DecisionBackend.Get()) == config.DecisionBackendGemini {
+					configured = state.OnProviderChanged(config.SecretKeyGeminiAPIKey)
+				}
+				state.DecisionKeyConfigured.Set(configured)
+			}
+		})
+	}
 
 	reduceFn := func() bool {
 		return state.ReduceMotion != nil && state.ReduceMotion.Get()
 	}
 
+	openURL := func(target string) {
+		if state.OnOpenURL != nil {
+			state.OnOpenURL(target)
+			return
+		}
+		if ctx != nil {
+			ctx.OpenURL(target)
+		}
+	}
+
 	ui.Row().Style(ccShell).Children(func() {
-		// 1. Left Glacier Ceramic Navigation Sidebar (204px).
+		// 1. Left Glacier Ceramic Navigation Sidebar (216px).
 		ui.Column().Style(ccSidebar).Children(func() {
 			// Brand Header
-			ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(2, 8, 16, 8)), s.Gap(10), s.Align(s.Center)).Children(func() {
-				RenderGlacierOrb(26, nil, reduceFn)
+			ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(2, 8, 14, 8)), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Image(iconBrandLogo).Style(s.Width(30), s.Height(30), s.NoShrink(true))
 				ui.Text(func() string { return copyFor(state.Lang.Get()).AppTitle }).Style(
 					s.FontSize(15),
 					s.FontWeight(s.Semibold),
@@ -607,7 +1177,7 @@ func RenderSettings(state *SettingsState) {
 				)
 			})
 
-			// 6 Clean Navigation Pills
+			// 7 Clean Navigation Pills
 			ui.Dynamic(func() {
 				c := copyFor(state.Lang.Get())
 				active := TabModels
@@ -625,6 +1195,7 @@ func RenderSettings(state *SettingsState) {
 					{TabVoice, iconMic, c.NavVoice},
 					{TabPrivacyBudget, iconLock, c.NavPrivacyBudget},
 					{TabPracticeReplay, iconPlay, c.NavPracticeReplay},
+					{TabAbout, iconInfo, c.NavAbout},
 				}
 				for _, item := range navItems {
 					it := item
@@ -683,7 +1254,7 @@ func RenderSettings(state *SettingsState) {
 						case TabGeneral:
 							renderGeneralTab(state, c)
 						case TabModels:
-							renderModelsTab(state, c)
+							renderModelsTab(ctx, state, c)
 						case TabScreenPerms:
 							renderScreenPermsTab(state, lang, c)
 						case TabVoice:
@@ -692,6 +1263,8 @@ func RenderSettings(state *SettingsState) {
 							renderPrivacyBudgetTab(state, c)
 						case TabPracticeReplay:
 							renderPracticeReplayTab(state, lang, c)
+						case TabAbout:
+							renderAboutTab(c, reduceFn, openURL)
 						}
 					})
 				})
@@ -730,9 +1303,19 @@ func RenderSettings(state *SettingsState) {
 				}).Disabled(func() bool {
 					return state.Saving != nil && state.Saving.Get()
 				}).OnClick(func() {
-					// Auto-save any typed API key draft so users who click "Save Changes" never lose it.
+					// Auto-save any typed API key drafts so users who click "Save Changes" never lose them.
 					if strings.TrimSpace(state.KeyDraft.Get()) != "" && state.ActiveSecretKey() != "" {
 						if err := state.SaveAPIKeyFromDraft(); err != nil {
+							return
+						}
+					}
+					if state.DecisionKeyDraft != nil && strings.TrimSpace(state.DecisionKeyDraft.Get()) != "" && state.ActiveDecisionSecretKey() != "" {
+						if err := state.saveDraftSecret(state.ActiveDecisionSecretKey(), state.DecisionKeyDraft, state.DecisionKeyConfigured); err != nil {
+							return
+						}
+					}
+					if state.PlannerKeyDraft != nil && strings.TrimSpace(state.PlannerKeyDraft.Get()) != "" {
+						if err := state.saveDraftSecret(config.SecretKeyPlannerAPIKey, state.PlannerKeyDraft, state.PlannerKeyConfigured); err != nil {
 							return
 						}
 					}
@@ -787,20 +1370,33 @@ func renderGeneralTab(state *SettingsState, c Copy) {
 	ui.Text(c.NavGeneral).Style(stylePageTitle)
 
 	ui.Column().Style(styleCard).Children(func() {
-		// Language
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+		// Language Picker (Follow System + 8 native languages, clean wrapped grid)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			ui.Text(c.SettingsLangLabel).Style(styleBodyLabel)
-			ui.Spacer()
-			renderSegmentedControl([]struct{ Value, Label string }{
-				{string(LangZH), "简体中文"},
-				{string(LangEN), "English"},
-			}, string(state.Lang.Get()), func(val string) {
-				next := NormalizeLanguage(val)
-				if state.Lang.Get() != next {
-					state.Lang.Set(next)
-					if state.OnLangChange != nil {
-						state.OnLangChange(next)
-					}
+			curPref := state.Lang.Get()
+			if state.LangPref != nil {
+				curPref = state.LangPref.Get()
+			}
+			opts := SupportedLanguageOptions(c)
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
+				for _, opt := range opts {
+					o := opt
+					renderCompactChip(o.NativeLabel, o.Code == curPref, func() {
+						if state.LangPref != nil {
+							state.LangPref.Set(o.Code)
+						}
+						if state.OnLangPrefChange != nil {
+							state.OnLangPrefChange(o.Code)
+							return
+						}
+						resolved := ResolveEffectiveLanguage(o.Code)
+						if state.Lang.Get() != resolved {
+							state.Lang.Set(resolved)
+							if state.OnLangChange != nil {
+								state.OnLangChange(resolved)
+							}
+						}
+					})
 				}
 			})
 		})
@@ -827,6 +1423,22 @@ func renderGeneralTab(state *SettingsState, c Copy) {
 						state.OnThemeChange(next)
 					}
 				}
+			})
+		})
+
+		renderGlacierDivider()
+
+		// Floating LiveBar 1-click Restore Row
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Text(c.SettingsLiveBarRow).Style(styleBodyLabel)
+			ui.Spacer()
+			ui.Row().Style(styleGhostPillBtn).Label(c.SettingsShowLiveBarBtn).OnClick(func() {
+				if state.OnShowLiveBar != nil {
+					state.OnShowLiveBar()
+				}
+			}).Children(func() {
+				ui.Icon(iconEye).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
+				ui.Text(c.SettingsShowLiveBarBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 			})
 		})
 
@@ -863,69 +1475,683 @@ func renderShortcutRow(label string, keys []string) {
 	})
 }
 
-func renderModelsTab(state *SettingsState, c Copy) {
-	ui.Text(c.SettingsProviderSec).Style(stylePageTitle)
-
-	activeProv := config.ProviderID(state.Provider.Get())
-	providers := []struct {
-		ID   config.ProviderID
-		Name string
-		Tag  string
-		Icon *ui.SVG
-		Tint s.Color
-		Fg   s.Color
-	}{
-		{config.ProviderQwen, c.ProviderQwenName, c.ProviderQwenTag, iconQwenMark, tokAccentSoft, tokAccent},
-		{config.ProviderGemini, c.ProviderGeminiName, c.ProviderGeminiTag, iconSparkles, tokAccentSoft, tokAccentStrong},
-		{config.ProviderMock, c.ProviderMockName, c.ProviderMockTag, iconCloudOff, tokSurfaceSubtle, tokInkSecondary},
+func renderModelsTab(ctx *ui.Context, state *SettingsState, c Copy) {
+	sub := ModelsSubRealtime
+	if state.ModelsSub != nil {
+		sub = state.ModelsSub.Get()
 	}
 
-	// 3 Tactile Horizontal Provider Cards
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-		for _, p := range providers {
-			prov := p
-			selected := prov.ID == activeProv
-			cardStyle := s.Of(
-				s.Grow(1),
-				s.Padding(14),
-				s.Gap(10),
-				s.Radius(14),
-				s.Background(tokSurface),
-				s.Cursor(s.CursorPointer),
-			)
-			if selected {
-				cardStyle = s.Of(
-					cardStyle,
-					s.BorderWidth(2),
-					s.BorderColor(tokAccent),
-					s.Shadow(shadowCard),
-				)
-			} else {
-				cardStyle = s.Of(
-					cardStyle,
-					s.BorderWidth(1),
-					s.BorderColor(tokBorder),
-					s.Hover(s.Background(tokSurfaceSubtle)),
-				)
+	// Title + Top 3-Tier Segmented Switcher on the SAME row (zero vertical height penalty!)
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Text(c.SettingsProviderSec).Style(stylePageTitle)
+		ui.Spacer()
+		renderSegmentedControl([]struct{ Value, Label string }{
+			{"realtime", c.ModelsSubRealtimeLabel},
+			{"decision", c.ModelsSubDecisionLabel},
+			{"planner", c.ModelsSubPlannerLabel},
+		}, modelsSubValue(sub), func(val string) {
+			if state.ModelsSub == nil {
+				return
 			}
-			ui.Column().Style(cardStyle).Label(prov.Name).OnClick(func() {
-				state.Provider.Set(string(prov.ID))
-			}).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-					renderIconTile(prov.Icon, prov.Tint, prov.Fg)
-					ui.Spacer()
-					renderCheckCircle(selected)
+			switch val {
+			case "decision":
+				state.ModelsSub.Set(ModelsSubDecision)
+			case "planner":
+				state.ModelsSub.Set(ModelsSubPlanner)
+			default:
+				state.ModelsSub.Set(ModelsSubRealtime)
+			}
+		})
+	})
+
+	switch sub {
+	case ModelsSubDecision:
+		renderDecisionModelSubTab(ctx, state, c)
+		return
+	case ModelsSubPlanner:
+		renderPlannerModelSubTab(ctx, state, c)
+		return
+	}
+
+	renderRealtimeModelSubTab(ctx, state, c)
+}
+
+func modelsSubValue(sub ModelsSubTab) string {
+	switch sub {
+	case ModelsSubDecision:
+		return "decision"
+	case ModelsSubPlanner:
+		return "planner"
+	default:
+		return "realtime"
+	}
+}
+
+func renderDecisionModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
+	curStrat := string(config.DecisionStrategyLocalFirst)
+	if state.DecisionStrategy != nil {
+		curStrat = state.DecisionStrategy.Get()
+	}
+	curBackend := config.DecisionBackendLocal
+	if state.DecisionBackend != nil {
+		curBackend = config.DecisionBackend(state.DecisionBackend.Get())
+	}
+
+	// Routing Strategy Selector Card
+	ui.Row().Style(styleCard, s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Text(c.DecisionStrategyLabel).Style(styleBodyLabel)
+		ui.Spacer()
+		renderSegmentedControl([]struct{ Value, Label string }{
+			{string(config.DecisionStrategyLocalOnly), c.StrategyLocalOnlyLabel},
+			{string(config.DecisionStrategyLocalFirst), c.StrategyLocalFirstLabel},
+			{string(config.DecisionStrategyHybrid), c.StrategyHybridLabel},
+		}, curStrat, func(val string) {
+			if state.DecisionStrategy != nil {
+				state.DecisionStrategy.Set(val)
+			}
+		})
+	})
+
+	type decCardDef struct {
+		ID      config.DecisionBackend
+		Name    string
+		Version func() string
+		Icon    *ui.SVG
+		Tint    s.Color
+		Fg      s.Color
+	}
+
+	renderDecCard := func(def decCardDef) {
+		selected := def.ID == curBackend
+		cardStyle := s.Of(
+			s.Grow(1),
+			s.Padding(s.Pad(10, 12)),
+			s.Gap(10),
+			s.Align(s.Center),
+			s.Radius(12),
+			s.Background(tokSurface),
+			s.Cursor(s.CursorPointer),
+		)
+		if selected {
+			cardStyle = s.Of(cardStyle, s.BorderWidth(2), s.BorderColor(tokAccent), s.Shadow(shadowCard))
+		} else {
+			cardStyle = s.Of(cardStyle, s.BorderWidth(1), s.BorderColor(tokBorder), s.Hover(s.Background(tokSurfaceSubtle)))
+		}
+		ui.Row().Style(cardStyle).Label(def.Name).OnClick(func() {
+			if state.DecisionBackend != nil {
+				state.DecisionBackend.Set(string(def.ID))
+			}
+			// Auto-upgrade from local_only -> local_first when user deliberately picks a cloud L1 decider.
+			if def.ID != config.DecisionBackendLocal && state.DecisionStrategy != nil && state.DecisionStrategy.Get() == string(config.DecisionStrategyLocalOnly) {
+				state.DecisionStrategy.Set(string(config.DecisionStrategyLocalFirst))
+			}
+		}).Children(func() {
+			renderIconTile(def.Icon, def.Tint, def.Fg)
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text(def.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				ui.Text(def.Version).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tokAccentInk), s.NoWrap(true))
+			})
+			renderCheckCircle(selected)
+		})
+	}
+
+	// 2x2 Decision Backend Grid (L0 Local / Gemini Decision 2 / Cloudflare Clef / Fast Structured LLM)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			renderDecCard(decCardDef{
+				ID:      config.DecisionBackendLocal,
+				Name:    c.DecisionLocalName,
+				Version: func() string { return "L0 · <1 ms" },
+				Icon:    iconShield,
+				Tint:    tokStatusOKBg,
+				Fg:      tokStatusOKFg,
+			})
+			renderDecCard(decCardDef{
+				ID:   config.DecisionBackendGemini,
+				Name: c.DecisionGeminiName,
+				Version: func() string {
+					if state.DecisionGeminiModel != nil && strings.TrimSpace(state.DecisionGeminiModel.Get()) != "" {
+						return strings.TrimSpace(state.DecisionGeminiModel.Get())
+					}
+					return config.DefaultDecisionGeminiModel
+				},
+				Icon: iconSparkles,
+				Tint: tokAccentSoft,
+				Fg:   tokAccent,
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			renderDecCard(decCardDef{
+				ID:   config.DecisionBackendClef,
+				Name: c.DecisionClefName,
+				Version: func() string {
+					if state.DecisionClefModel != nil && strings.TrimSpace(state.DecisionClefModel.Get()) != "" {
+						return strings.TrimSpace(state.DecisionClefModel.Get())
+					}
+					return config.DefaultDecisionClefModel
+				},
+				Icon: iconZap,
+				Tint: tokAccentSoft,
+				Fg:   tokAccentStrong,
+			})
+			renderDecCard(decCardDef{
+				ID:   config.DecisionBackendStructured,
+				Name: c.DecisionStructuredName,
+				Version: func() string {
+					if state.DecisionStructuredModel != nil && strings.TrimSpace(state.DecisionStructuredModel.Get()) != "" {
+						return strings.TrimSpace(state.DecisionStructuredModel.Get())
+					}
+					return config.DefaultDecisionStructuredModel
+				},
+				Icon: iconCpu,
+				Tint: tokAccentSoft,
+				Fg:   tokAccent,
+			})
+		})
+	})
+
+	if curBackend == config.DecisionBackendLocal || curStrat == string(config.DecisionStrategyLocalOnly) {
+		ui.Row().Style(styleCard, s.Align(s.Center)).Children(func() {
+			renderIconTile(iconShield, tokStatusOKBg, tokStatusOKFg)
+			ui.Text(c.DecisionLocalNote).Style(s.FontSize(13), s.TextColor(tokInkSecondary), s.Grow(1))
+		})
+		return
+	}
+
+	// Cloud L1 Decision Configuration Card
+	ui.Column().Style(styleCard).Children(func() {
+		// API Key + Test Connection
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(c.SettingsAPIKey).Style(styleBodyLabel)
+				ui.Spacer()
+				renderStatusPill(func() string {
+					if state.DecisionKeyConfigured != nil && state.DecisionKeyConfigured.Get() {
+						return c.SettingsKeySaved
+					}
+					return c.SettingsKeyNotSet
+				}, func() statusTone {
+					if state.DecisionKeyConfigured != nil && state.DecisionKeyConfigured.Get() {
+						return toneOK
+					}
+					return toneWarn
 				})
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text(prov.Name).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary), s.NoWrap(true))
-					ui.Text(prov.Tag).Style(styleMutedCaption)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.TextInput(state.DecisionKeyDraft).Password(true).Placeholder("••••••••••••").Style(ccInputStyle, s.Grow(1)).Label(c.SettingsAPIKey)
+				ui.Row().Style(stylePrimaryPillBtn).Label(c.SettingsSaveKey).OnClick(func() {
+					_ = state.saveDraftSecret(state.ActiveDecisionSecretKey(), state.DecisionKeyDraft, state.DecisionKeyConfigured)
+				}).Children(func() {
+					ui.Text(c.SettingsSaveKey).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
 				})
+				ui.Row().Style(styleGhostPillBtn).Label(c.SettingsClearKey).OnClick(func() {
+					state.DecisionKeyDraft.Set("")
+					sk := state.ActiveDecisionSecretKey()
+					if sk == "" {
+						return
+					}
+					if state.OnClearKey != nil {
+						if err := state.OnClearKey(sk); err != nil {
+							state.setFeedback(localizedSettingsError(state.Lang.Get(), err), true)
+						} else if state.DecisionKeyConfigured != nil {
+							state.DecisionKeyConfigured.Set(false)
+							state.setFeedback(c.SettingsKeyNotSet, false)
+						}
+					}
+				}).Children(func() {
+					ui.Text(c.SettingsClearKey).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				})
+			})
+
+			// Test Connection Row
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Row().Style(styleGhostPillBtn, s.NoShrink(true)).Label(c.SettingsTestConnBtn).Disabled(func() bool {
+					return state.DecisionTesting != nil && state.DecisionTesting.Get()
+				}).OnClick(func() {
+					cfg, err := state.BuildConfig()
+					if err != nil {
+						state.setDecisionConnResult(localizedSettingsError(state.Lang.Get(), err), true)
+						return
+					}
+					if state.OnTestDecisionConnection == nil {
+						state.setDecisionConnResult(c.SettingsTestConnOK, false)
+						return
+					}
+					draftCopy := []byte(strings.TrimSpace(state.DecisionKeyDraft.Get()))
+					if state.DecisionTesting != nil {
+						state.DecisionTesting.Set(true)
+					}
+					state.setDecisionConnResult(c.SettingsTestingConn, false)
+					myGen := state.decProbeGen.Add(1)
+					go func(probeCfg config.Config, keyBuf []byte, gen uint64) {
+						defer config.ZeroBytes(keyBuf)
+						lat, probeErr := state.OnTestDecisionConnection(probeCfg, keyBuf)
+						ctx.Post(func() {
+							if state.decProbeGen.Load() != gen {
+								return
+							}
+							if state.DecisionTesting != nil {
+								state.DecisionTesting.Set(false)
+							}
+							curC := copyFor(state.Lang.Get())
+							if probeErr != nil {
+								state.setDecisionConnResult(curC.SettingsTestConnFail+": "+localizedSettingsError(state.Lang.Get(), probeErr), true)
+								return
+							}
+							state.setDecisionConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
+						})
+					}(cfg, draftCopy, myGen)
+				}).Children(func() {
+					ui.Icon(iconZap).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
+					ui.Text(func() string {
+						curC := copyFor(state.Lang.Get())
+						if state.DecisionTesting != nil && state.DecisionTesting.Get() {
+							return curC.SettingsTestingConn
+						}
+						return curC.SettingsTestConnBtn
+					}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				})
+
+				ui.Dynamic(func() {
+					if state.DecisionConnText != nil {
+						if res := strings.TrimSpace(state.DecisionConnText.Get()); res != "" {
+							col := tokStatusOKFg
+							if state.DecisionConnError != nil && state.DecisionConnError.Get() {
+								col = tokStatusDangerFg
+							}
+							ui.Text(res).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(col), s.Grow(1), s.MaxLines(2))
+							return
+						}
+					}
+					hint := c.SettingsKeyNotice
+					if curBackend == config.DecisionBackendGemini {
+						hint = c.DecisionGeminiKeyReuse
+					} else if curBackend == config.DecisionBackendStructured {
+						hint = c.SettingsKeyOptionalLoopback
+					}
+					ui.Text(hint).Style(styleMutedCaption, s.Grow(1))
+				})
+			})
+		})
+
+		renderGlacierDivider()
+
+		switch curBackend {
+		case config.DecisionBackendGemini:
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+				ui.TextInput(state.DecisionGeminiModel).Placeholder(config.DefaultDecisionGeminiModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
+			})
+		case config.DecisionBackendClef:
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Text(c.DecisionClefAccountID).Style(styleBodyLabel)
+				ui.TextInput(state.DecisionClefAccountID).Placeholder("cloudflare-account-id").Style(ccInputStyle, s.Grow(1)).Label(c.DecisionClefAccountID)
+			})
+			renderGlacierDivider()
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+					ui.TextInput(state.DecisionClefModel).Placeholder(config.DefaultDecisionClefModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
+				})
+				ui.Dynamic(func() {
+					cur := strings.TrimSpace(state.DecisionClefModel.Get())
+					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+						for _, ver := range []string{"@cf/cloudflare/clef-flash", "@cf/cloudflare/clef-2"} {
+							v := ver
+							renderCompactChip(v, cur == v, func() { state.DecisionClefModel.Set(v) })
+						}
+					})
+				})
+			})
+		case config.DecisionBackendStructured:
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Text(c.SettingsCustomPresets).Style(styleBodyLabel)
+				ui.Dynamic(func() {
+					curURL := strings.TrimRight(strings.TrimSpace(state.DecisionStructuredURL.Get()), "/")
+					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+						for _, pr := range DecisionStructuredPresets(c) {
+							p := pr
+							renderCompactChip(p.Label, strings.EqualFold(curURL, p.BaseURL), func() {
+								state.ApplyDecisionStructuredPreset(p)
+							})
+						}
+					})
+				})
+			})
+			renderGlacierDivider()
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text(c.SettingsCustomBaseURL).Style(styleBodyLabel)
+				ui.TextInput(state.DecisionStructuredURL).Placeholder(config.DefaultDecisionStructuredURL).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsCustomBaseURL)
+			})
+			renderGlacierDivider()
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+				ui.TextInput(state.DecisionStructuredModel).Placeholder(config.DefaultDecisionStructuredModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
 			})
 		}
 	})
+}
 
-	// Conditional Provider Configuration Card
-	if activeProv == config.ProviderMock {
+func renderPlannerModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
+	// Toggle Card: Enable Independent L3 General Planner LLM
+	ui.Column().Style(styleCard).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+				ui.Text(c.PlannerEnableLabel).Style(styleBodyLabel)
+				ui.Text(c.PlannerEnableHint).Style(styleMutedCaption)
+			})
+			ui.Switch(state.PlannerEnabled, "").Label(c.PlannerEnableLabel)
+		})
+	})
+
+	// Configuration Card (always editable so users can pre-configure DeepSeek / Claude / GPT / Ollama cleanly!)
+	ui.Column().Style(styleCard).Children(func() {
+		// 5 One-Click Presets (DeepSeek, DeepSeek R1, OpenAI, Claude, Local Ollama)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Text(c.SettingsCustomPresets).Style(styleBodyLabel)
+			ui.Dynamic(func() {
+				curURL := strings.TrimRight(strings.TrimSpace(state.PlannerBaseURL.Get()), "/")
+				curModel := strings.TrimSpace(state.PlannerModel.Get())
+				ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+					for _, pr := range PlannerPresets(c) {
+						p := pr
+						active := strings.EqualFold(curURL, p.BaseURL) && curModel == p.Model
+						renderCompactChip(p.Label, active, func() {
+							state.ApplyPlannerPreset(p)
+							if state.PlannerEnabled != nil && !state.PlannerEnabled.Get() {
+								state.PlannerEnabled.Set(true)
+							}
+						})
+					}
+				})
+			})
+		})
+
+		renderGlacierDivider()
+
+		// Dedicated OS Keychain API Key + Save + Clear + Test Connection
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(c.SettingsAPIKey).Style(styleBodyLabel)
+				ui.Spacer()
+				renderStatusPill(func() string {
+					if state.PlannerKeyConfigured != nil && state.PlannerKeyConfigured.Get() {
+						return c.SettingsKeySaved
+					}
+					return c.SettingsKeyNotSet
+				}, func() statusTone {
+					if state.PlannerKeyConfigured != nil && state.PlannerKeyConfigured.Get() {
+						return toneOK
+					}
+					return toneWarn
+				})
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.TextInput(state.PlannerKeyDraft).Password(true).Placeholder("••••••••••••").Style(ccInputStyle, s.Grow(1)).Label(c.SettingsAPIKey)
+				ui.Row().Style(stylePrimaryPillBtn).Label(c.SettingsSaveKey).OnClick(func() {
+					_ = state.saveDraftSecret(config.SecretKeyPlannerAPIKey, state.PlannerKeyDraft, state.PlannerKeyConfigured)
+				}).Children(func() {
+					ui.Text(c.SettingsSaveKey).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
+				})
+				ui.Row().Style(styleGhostPillBtn).Label(c.SettingsClearKey).OnClick(func() {
+					state.PlannerKeyDraft.Set("")
+					if state.OnClearKey != nil {
+						if err := state.OnClearKey(config.SecretKeyPlannerAPIKey); err != nil {
+							state.setFeedback(localizedSettingsError(state.Lang.Get(), err), true)
+						} else if state.PlannerKeyConfigured != nil {
+							state.PlannerKeyConfigured.Set(false)
+							state.setFeedback(c.SettingsKeyNotSet, false)
+						}
+					}
+				}).Children(func() {
+					ui.Text(c.SettingsClearKey).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				})
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Row().Style(styleGhostPillBtn, s.NoShrink(true)).Label(c.SettingsTestConnBtn).Disabled(func() bool {
+					return state.PlannerTesting != nil && state.PlannerTesting.Get()
+				}).OnClick(func() {
+					cfg, err := state.BuildConfig()
+					if err != nil {
+						state.setPlannerConnResult(localizedSettingsError(state.Lang.Get(), err), true)
+						return
+					}
+					if state.OnTestPlannerConnection == nil {
+						state.setPlannerConnResult(c.SettingsTestConnOK, false)
+						return
+					}
+					draftCopy := []byte(strings.TrimSpace(state.PlannerKeyDraft.Get()))
+					if state.PlannerTesting != nil {
+						state.PlannerTesting.Set(true)
+					}
+					state.setPlannerConnResult(c.SettingsTestingConn, false)
+					myGen := state.planProbeGen.Add(1)
+					go func(probeCfg config.Config, keyBuf []byte, gen uint64) {
+						defer config.ZeroBytes(keyBuf)
+						lat, probeErr := state.OnTestPlannerConnection(probeCfg, keyBuf)
+						ctx.Post(func() {
+							if state.planProbeGen.Load() != gen {
+								return
+							}
+							if state.PlannerTesting != nil {
+								state.PlannerTesting.Set(false)
+							}
+							curC := copyFor(state.Lang.Get())
+							if probeErr != nil {
+								state.setPlannerConnResult(curC.SettingsTestConnFail+": "+localizedSettingsError(state.Lang.Get(), probeErr), true)
+								return
+							}
+							state.setPlannerConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
+						})
+					}(cfg, draftCopy, myGen)
+				}).Children(func() {
+					ui.Icon(iconZap).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
+					ui.Text(func() string {
+						curC := copyFor(state.Lang.Get())
+						if state.PlannerTesting != nil && state.PlannerTesting.Get() {
+							return curC.SettingsTestingConn
+						}
+						return curC.SettingsTestConnBtn
+					}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				})
+
+				ui.Dynamic(func() {
+					if state.PlannerConnText != nil {
+						if res := strings.TrimSpace(state.PlannerConnText.Get()); res != "" {
+							col := tokStatusOKFg
+							if state.PlannerConnError != nil && state.PlannerConnError.Get() {
+								col = tokStatusDangerFg
+							}
+							ui.Text(res).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(col), s.Grow(1), s.MaxLines(2))
+							return
+						}
+					}
+					ui.Text(c.SettingsKeyOptionalLoopback).Style(styleMutedCaption, s.Grow(1))
+				})
+			})
+		})
+
+		renderGlacierDivider()
+
+		// API Protocol
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Text(c.SettingsCustomProtocol).Style(styleBodyLabel)
+			ui.Spacer()
+			ui.Dynamic(func() {
+				curProto := string(config.CustomProtocolOpenAI)
+				if state.PlannerProtocol != nil && state.PlannerProtocol.Get() == string(config.CustomProtocolAnthropic) {
+					curProto = string(config.CustomProtocolAnthropic)
+				}
+				renderSegmentedControl([]struct{ Value, Label string }{
+					{string(config.CustomProtocolOpenAI), c.ProtocolOpenAILabel},
+					{string(config.CustomProtocolAnthropic), c.ProtocolAnthropicLabel},
+				}, curProto, func(val string) {
+					if state.PlannerProtocol != nil {
+						state.PlannerProtocol.Set(val)
+					}
+				})
+			})
+		})
+
+		renderGlacierDivider()
+
+		// Base URL
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(c.SettingsCustomBaseURL).Style(styleBodyLabel)
+			ui.TextInput(state.PlannerBaseURL).Placeholder(config.DefaultPlannerBaseURL).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsCustomBaseURL)
+		})
+
+		renderGlacierDivider()
+
+		// Model Version ID
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+			ui.TextInput(state.PlannerModel).Placeholder(config.DefaultPlannerModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
+		})
+	})
+}
+
+func renderRealtimeModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
+
+	activeProv := config.ProviderID(state.Provider.Get())
+
+	type providerCardDef struct {
+		ID      config.ProviderID
+		Name    string
+		Version func() string
+		Icon    *ui.SVG
+		Tint    s.Color
+		Fg      s.Color
+	}
+
+	// Sleek horizontal 2x2 provider tiles (~56px tall each) keep API Key + Save + Test Connection
+	// comfortably above the fold at 780x560 while surfacing exact model version IDs cleanly.
+	renderProvCard := func(prov providerCardDef) {
+		selected := prov.ID == activeProv
+		cardStyle := s.Of(
+			s.Grow(1),
+			s.Padding(s.Pad(10, 12)),
+			s.Gap(10),
+			s.Align(s.Center),
+			s.Radius(12),
+			s.Background(tokSurface),
+			s.Cursor(s.CursorPointer),
+		)
+		if selected {
+			cardStyle = s.Of(
+				cardStyle,
+				s.BorderWidth(2),
+				s.BorderColor(tokAccent),
+				s.Shadow(shadowCard),
+			)
+		} else {
+			cardStyle = s.Of(
+				cardStyle,
+				s.BorderWidth(1),
+				s.BorderColor(tokBorder),
+				s.Hover(s.Background(tokSurfaceSubtle)),
+			)
+		}
+		ui.Row().Style(cardStyle).Label(prov.Name).OnClick(func() {
+			state.Provider.Set(string(prov.ID))
+		}).Children(func() {
+			renderIconTile(prov.Icon, prov.Tint, prov.Fg)
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text(prov.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				ui.Text(prov.Version).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tokAccentInk), s.NoWrap(true))
+			})
+			renderCheckCircle(selected)
+		})
+	}
+
+	// 2x2 Grid of Real AI Providers (each card shows its exact model version ID)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			renderProvCard(providerCardDef{
+				ID:   config.ProviderQwen,
+				Name: c.ProviderQwenName,
+				Version: func() string {
+					if state.QwenModel != nil && strings.TrimSpace(state.QwenModel.Get()) != "" {
+						return strings.TrimSpace(state.QwenModel.Get())
+					}
+					return config.DefaultQwenModel
+				},
+				Icon: iconQwenMark,
+				Tint: tokAccentSoft,
+				Fg:   tokAccent,
+			})
+			renderProvCard(providerCardDef{
+				ID:   config.ProviderGemini,
+				Name: c.ProviderGeminiName,
+				Version: func() string {
+					if state.GeminiModel != nil && strings.TrimSpace(state.GeminiModel.Get()) != "" {
+						return strings.TrimSpace(state.GeminiModel.Get())
+					}
+					return config.DefaultGeminiModel
+				},
+				Icon: iconSparkles,
+				Tint: tokAccentSoft,
+				Fg:   tokAccentStrong,
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			renderProvCard(providerCardDef{
+				ID:   config.ProviderOpenAI,
+				Name: c.ProviderOpenAIName,
+				Version: func() string {
+					if state.OpenAIModel != nil && strings.TrimSpace(state.OpenAIModel.Get()) != "" {
+						return strings.TrimSpace(state.OpenAIModel.Get())
+					}
+					return config.DefaultOpenAIModel
+				},
+				Icon: iconCpu,
+				Tint: tokAccentSoft,
+				Fg:   tokAccent,
+			})
+			renderProvCard(providerCardDef{
+				ID:   config.ProviderCustom,
+				Name: c.ProviderCustomName,
+				Version: func() string {
+					if state.CustomModel != nil && strings.TrimSpace(state.CustomModel.Get()) != "" {
+						return strings.TrimSpace(state.CustomModel.Get())
+					}
+					return config.DefaultCustomModel
+				},
+				Icon: iconGlobe,
+				Tint: tokAccentSoft,
+				Fg:   tokAccentStrong,
+			})
+		})
+	})
+
+	// Clearly separated compact bar for Built-in Sandbox Simulator (No Key)
+	mockSelected := activeProv == config.ProviderMock
+	mockStyle := s.Of(
+		s.Width(s.Fill),
+		s.Padding(s.Pad(9, 12)),
+		s.Gap(10),
+		s.Align(s.Center),
+		s.Radius(12),
+		s.Background(tokSurface),
+		s.Cursor(s.CursorPointer),
+	)
+	if mockSelected {
+		mockStyle = s.Of(mockStyle, s.BorderWidth(2), s.BorderColor(tokAccent), s.Shadow(shadowCard))
+	} else {
+		mockStyle = s.Of(mockStyle, s.BorderWidth(1), s.BorderColor(tokBorder), s.Hover(s.Background(tokSurfaceSubtle)))
+	}
+	ui.Row().Style(mockStyle).Label(c.ProviderMockName).OnClick(func() {
+		state.Provider.Set(string(config.ProviderMock))
+	}).Children(func() {
+		ui.Icon(iconCloudOff).Style(s.Width(16), s.Height(16), s.TextColor(tokInkSecondary), s.NoShrink(true))
+		ui.Text(c.ProviderMockName).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary), s.NoWrap(true))
+		ui.Text("· " + c.ProviderMockTag).Style(styleMutedCaption)
+		ui.Spacer()
+		renderCheckCircle(mockSelected)
+	})
+
+	if mockSelected {
 		ui.Row().Style(styleCard, s.Align(s.Center)).Children(func() {
 			renderIconTile(iconCloudOff, tokAccentSoft, tokAccent)
 			ui.Text(c.ProviderOfflineNote).Style(s.FontSize(13), s.TextColor(tokInkSecondary), s.Grow(1))
@@ -933,30 +2159,20 @@ func renderModelsTab(state *SettingsState, c Copy) {
 		return
 	}
 
+	// Configuration Card for the Active Real AI Model:
+	// Place API Key + Save + Test Connection FIRST so the primary action is always visible above the fold.
 	ui.Column().Style(styleCard).Children(func() {
-		// Qwen Region Segmented Control (only for Qwen)
-		if activeProv == config.ProviderQwen {
-			curRegion := state.QwenRegion.Get()
-			if curRegion != string(config.QwenRegionIntl) {
-				curRegion = string(config.QwenRegionCN)
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-				ui.Text(c.SettingsQwenRegion).Style(styleBodyLabel)
-				ui.Spacer()
-				renderSegmentedControl([]struct{ Value, Label string }{
-					{string(config.QwenRegionCN), c.RegionCNLabel},
-					{string(config.QwenRegionIntl), c.RegionIntlLabel},
-				}, curRegion, func(val string) {
-					state.QwenRegion.Set(val)
-				})
-			})
-			renderGlacierDivider()
+		// Write-Only Keychain API Key Section + Capability Badge
+		capText := c.CapabilityRealtimeAudio
+		if activeProv == config.ProviderCustom {
+			capText = c.CapabilityScreenshotText
 		}
-
-		// Write-Only Keychain API Key Section
-		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(c.SettingsAPIKey).Style(styleBodyLabel)
+				ui.Box().Style(s.Padding(s.Pad(2, 8)), s.Radius(999), s.Background(tokAccentSoft)).Children(func() {
+					ui.Text(capText).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(tokAccentInk), s.NoWrap(true))
+				})
 				ui.Spacer()
 				renderStatusPill(func() string {
 					if state.KeyConfigured.Get() {
@@ -972,7 +2188,6 @@ func renderModelsTab(state *SettingsState, c Copy) {
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-				// Password(true) hides plaintext from screen/IME/AT channels.
 				ui.TextInput(state.KeyDraft).Password(true).Placeholder("••••••••••••").Style(ccInputStyle, s.Grow(1)).Label(c.SettingsAPIKey)
 				ui.Row().Style(stylePrimaryPillBtn).Label(c.SettingsSaveKey).OnClick(func() {
 					_ = state.SaveAPIKeyFromDraft()
@@ -998,12 +2213,116 @@ func renderModelsTab(state *SettingsState, c Copy) {
 					ui.Text(c.SettingsClearKey).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 				})
 			})
-			ui.Text(c.SettingsKeyNotice).Style(styleMutedCaption)
+
+			// One-Click Connectivity Test Row + Keychain Notice
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Row().Style(styleGhostPillBtn, s.NoShrink(true)).Label(c.SettingsTestConnBtn).Disabled(func() bool {
+					return state.TestingConn != nil && state.TestingConn.Get()
+				}).OnClick(func() {
+					cfg, err := state.BuildConfig()
+					if err != nil {
+						state.setConnResult(localizedSettingsError(state.Lang.Get(), err), true)
+						return
+					}
+					if state.OnTestConnection == nil {
+						state.setConnResult(c.SettingsTestConnOK, false)
+						return
+					}
+					draftCopy := []byte(strings.TrimSpace(state.KeyDraft.Get()))
+					if state.TestingConn != nil {
+						state.TestingConn.Set(true)
+					}
+					state.setConnResult(c.SettingsTestingConn, false)
+					myGen := state.probeGen.Add(1)
+					go func(probeCfg config.Config, keyBuf []byte, gen uint64) {
+						defer config.ZeroBytes(keyBuf)
+						lat, probeErr := state.OnTestConnection(probeCfg, keyBuf)
+						ctx.Post(func() {
+							if state.probeGen.Load() != gen {
+								return
+							}
+							if state.TestingConn != nil {
+								state.TestingConn.Set(false)
+							}
+							curC := copyFor(state.Lang.Get())
+							if probeErr != nil {
+								state.setConnResult(curC.SettingsTestConnFail+": "+localizedSettingsError(state.Lang.Get(), probeErr), true)
+								return
+							}
+							state.setConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
+						})
+					}(cfg, draftCopy, myGen)
+				}).Children(func() {
+					ui.Icon(iconZap).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
+					ui.Text(func() string {
+						curC := copyFor(state.Lang.Get())
+						if state.TestingConn != nil && state.TestingConn.Get() {
+							return curC.SettingsTestingConn
+						}
+						return curC.SettingsTestConnBtn
+					}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				})
+
+				ui.Dynamic(func() {
+					if state.ConnResultText != nil {
+						if res := strings.TrimSpace(state.ConnResultText.Get()); res != "" {
+							col := tokStatusOKFg
+							if state.ConnResultError != nil && state.ConnResultError.Get() {
+								col = tokStatusDangerFg
+							}
+							ui.Text(res).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(col), s.Grow(1), s.MaxLines(2))
+							return
+						}
+					}
+					noticeText := c.SettingsKeyNotice
+					if activeProv == config.ProviderCustom {
+						noticeText = c.SettingsKeyOptionalLoopback
+					}
+					ui.Text(noticeText).Style(styleMutedCaption, s.Grow(1))
+				})
+			})
 		})
 
-		// Optional Qwen Workspace ID
-		if activeProv == config.ProviderQwen {
+		renderGlacierDivider()
+
+		switch activeProv {
+		case config.ProviderQwen:
+			// Qwen Model Version ID + Quick Version Chips
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+					ui.TextInput(state.QwenModel).Placeholder(config.DefaultQwenModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
+				})
+				ui.Dynamic(func() {
+					cur := strings.TrimSpace(state.QwenModel.Get())
+					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+						for _, ver := range []string{"qwen3.8-omni-flash-realtime", "qwen3-omni-flash-realtime"} {
+							v := ver
+							renderCompactChip(v, cur == v, func() { state.QwenModel.Set(v) })
+						}
+					})
+				})
+			})
 			renderGlacierDivider()
+
+			// Qwen Region Segmented Control
+			curRegion := state.QwenRegion.Get()
+			if curRegion != string(config.QwenRegionIntl) {
+				curRegion = string(config.QwenRegionCN)
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Text(c.SettingsQwenRegion).Style(styleBodyLabel)
+				ui.Spacer()
+				renderSegmentedControl([]struct{ Value, Label string }{
+					{string(config.QwenRegionCN), c.RegionCNLabel},
+					{string(config.QwenRegionIntl), c.RegionIntlLabel},
+				}, curRegion, func(val string) {
+					state.QwenRegion.Set(val)
+				})
+			})
+			renderGlacierDivider()
+
+			// Optional Qwen Workspace ID
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Text(c.SettingsWorkspaceID).Style(styleBodyLabel)
@@ -1013,7 +2332,168 @@ func renderModelsTab(state *SettingsState, c Copy) {
 				})
 				ui.TextInput(state.WorkspaceID).Placeholder("ws-your-workspace").Style(ccInputStyle, s.Grow(1)).Label(c.SettingsWorkspaceID)
 			})
+
+		case config.ProviderGemini:
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+					ui.TextInput(state.GeminiModel).Placeholder(config.DefaultGeminiModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
+				})
+				ui.Dynamic(func() {
+					cur := strings.TrimSpace(state.GeminiModel.Get())
+					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+						for _, ver := range []string{"gemini-4-live", "gemini-2.5-flash-native-audio-preview"} {
+							v := ver
+							renderCompactChip(v, cur == v, func() { state.GeminiModel.Set(v) })
+						}
+					})
+				})
+			})
+
+		case config.ProviderOpenAI:
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+					ui.TextInput(state.OpenAIModel).Placeholder(config.DefaultOpenAIModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
+				})
+				ui.Dynamic(func() {
+					cur := strings.TrimSpace(state.OpenAIModel.Get())
+					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+						for _, ver := range []string{"gpt-realtime", "gpt-4o-realtime-preview"} {
+							v := ver
+							renderCompactChip(v, cur == v, func() { state.OpenAIModel.Set(v) })
+						}
+					})
+				})
+			})
+
+		case config.ProviderCustom:
+			// 5 One-Click Quick Presets (OpenAI, Claude, DeepSeek, OpenRouter, Local Ollama)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Text(c.SettingsCustomPresets).Style(styleBodyLabel)
+				ui.Dynamic(func() {
+					curURL := strings.TrimRight(strings.TrimSpace(state.CustomBaseURL.Get()), "/")
+					presets := CustomModelPresets(c)
+					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+						for _, pr := range presets {
+							p := pr
+							renderCompactChip(p.Label, strings.EqualFold(curURL, p.BaseURL), func() {
+								state.ApplyCustomPreset(p)
+							})
+						}
+					})
+				})
+			})
+			renderGlacierDivider()
+
+			// API Protocol Segmented Control
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Text(c.SettingsCustomProtocol).Style(styleBodyLabel)
+				ui.Spacer()
+				ui.Dynamic(func() {
+					curProto := string(config.CustomProtocolOpenAI)
+					if state.CustomProtocol != nil && state.CustomProtocol.Get() == string(config.CustomProtocolAnthropic) {
+						curProto = string(config.CustomProtocolAnthropic)
+					}
+					renderSegmentedControl([]struct{ Value, Label string }{
+						{string(config.CustomProtocolOpenAI), c.ProtocolOpenAILabel},
+						{string(config.CustomProtocolAnthropic), c.ProtocolAnthropicLabel},
+					}, curProto, func(val string) {
+						if state.CustomProtocol != nil {
+							state.CustomProtocol.Set(val)
+						}
+					})
+				})
+			})
+			renderGlacierDivider()
+
+			// Base URL
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text(c.SettingsCustomBaseURL).Style(styleBodyLabel)
+				ui.TextInput(state.CustomBaseURL).Placeholder(config.DefaultCustomBaseURL).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsCustomBaseURL)
+			})
+			renderGlacierDivider()
+
+			// Custom Model Version ID
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
+				ui.TextInput(state.CustomModel).Placeholder(config.DefaultCustomModel).Style(ccInputStyle, s.Grow(1)).Label(c.SettingsModelVersion)
+			})
 		}
+	})
+}
+
+func renderAboutTab(c Copy, reduceFn func() bool, openURL func(string)) {
+	ui.Text(c.NavAbout).Style(stylePageTitle)
+
+	// Brand Hero Card
+	ui.Column().Style(styleCard, s.Align(s.Center), s.Padding(s.Pad(24, 24))).Children(func() {
+		ui.Image(iconBrandLogo).Style(s.Width(64), s.Height(64), s.NoShrink(true))
+		ui.Text(c.AppTitle).Style(
+			s.FontSize(20),
+			s.FontWeight(s.Semibold),
+			s.TextColor(tokInkPrimary),
+			s.LetterSpacing(-0.3),
+		)
+		ui.Text(c.AboutTagline).Style(s.FontSize(13), s.TextColor(tokInkSecondary), s.TextAlign(s.Center))
+
+		ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+			for _, badge := range []string{
+				c.AboutVersionLabel + " v" + AppVersion,
+				runtime.GOOS + "/" + runtime.GOARCH,
+				"Apache-2.0",
+			} {
+				b := badge
+				ui.Box().Style(
+					s.Padding(s.Pad(4, 11)),
+					s.Radius(999),
+					s.Background(tokSurfaceSubtle),
+					s.BorderWidth(1),
+					s.BorderColor(tokBorder),
+				).Children(func() {
+					ui.Text(b).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokInkSecondary), s.NoWrap(true))
+				})
+			}
+		})
+	})
+
+	// Official Links Card (https://dive.makeup + GitHub)
+	ui.Column().Style(styleCard).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			renderIconTile(iconGlobe, tokAccentSoft, tokAccent)
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text(c.AboutWebsiteLabel).Style(styleBodyLabel)
+				ui.Text(OfficialWebsiteURL).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokAccentInk))
+			})
+			ui.Row().Style(stylePrimaryPillBtn, s.NoShrink(true)).Label(c.AboutVisitWebsiteBtn).OnClick(func() {
+				openURL(OfficialWebsiteURL)
+			}).Children(func() {
+				ui.Icon(iconExternalLink).Style(s.Width(13), s.Height(13), s.TextColor(s.Hex("#FFFFFF")))
+				ui.Text(c.AboutVisitWebsiteBtn).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
+			})
+		})
+
+		renderGlacierDivider()
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			renderIconTile(iconLayers, tokSurfaceSubtle, tokInkSecondary)
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text(c.AboutRepoLabel).Style(styleBodyLabel)
+				ui.Text(GitHubRepoURL).Style(styleMutedCaption)
+			})
+			ui.Row().Style(styleGhostPillBtn, s.NoShrink(true)).Label(c.AboutOpenGitHubBtn).OnClick(func() {
+				openURL(GitHubRepoURL)
+			}).Children(func() {
+				ui.Icon(iconExternalLink).Style(s.Width(13), s.Height(13), s.TextColor(tokInkSecondary))
+				ui.Text(c.AboutOpenGitHubBtn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+			})
+		})
+	})
+
+	// Clean-Room & Security Notice
+	ui.Row().Style(styleCard, s.Align(s.Center), s.Gap(12)).Children(func() {
+		renderIconTile(iconShield, tokStatusOKBg, tokStatusOKFg)
+		ui.Text(c.AboutCleanRoomNote).Style(s.FontSize(12), s.TextColor(tokInkSecondary), s.Grow(1))
 	})
 }
 
@@ -1164,7 +2644,6 @@ func renderScreenPermsTab(state *SettingsState, lang Language, c Copy) {
 			ui.Column().Style(cardStyle).Label(clickLabel).OnClick(func() {
 				state.ToggleDisplay(choice.ID, !selected)
 			}).Children(func() {
-				// Tactile Miniature Monitor Graphic with soft desktop silhouette
 				screenGrad := gradMonitorNeutral
 				screenBorder := tokBorder
 				if selected {
@@ -1181,14 +2660,12 @@ func renderScreenPermsTab(state *SettingsState, lang Language, c Copy) {
 					s.BorderColor(screenBorder),
 				).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-						// Tiny translucent mock app card silhouette
 						ui.Box().Style(s.Width(42), s.Height(14), s.Radius(4), s.Background(s.RGBA(255, 255, 255, 0.72)))
 						ui.Spacer()
 						renderCheckCircle(selected)
 					})
 					ui.Spacer()
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
-						// Tiny translucent dock pill silhouette
 						ui.Box().Style(s.Width(54), s.Height(6), s.Radius(3), s.Background(s.RGBA(255, 255, 255, 0.78)))
 					})
 				})
@@ -1215,7 +2692,7 @@ func renderVoiceTab(state *SettingsState, c Copy) {
 
 		renderGlacierDivider()
 
-		// Output Route Segmented Control (no raw "unknown" label)
+		// Output Route Segmented Control
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Text(c.SettingsOutputRoute).Style(styleBodyLabel)
 			ui.Spacer()
@@ -1230,9 +2707,7 @@ func renderVoiceTab(state *SettingsState, c Copy) {
 
 		renderGlacierDivider()
 
-		// Max Toggle-PTT Seconds with crisp quick presets + manual input.
-		// Isolate preset highlighting inside its own ui.Dynamic so typing into TextInput never
-		// rebuilds the Voice tab or steals focus (Codex P1-2).
+		// Max Toggle-PTT Seconds with crisp quick presets + manual input (isolated in ui.Dynamic).
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Text(c.SettingsToggleMaxSec).Style(styleBodyLabel)
 			ui.Spacer()
@@ -1250,7 +2725,7 @@ func renderVoiceTab(state *SettingsState, c Copy) {
 
 		renderGlacierDivider()
 
-		// Hands-Free (cleanly marked M2.5, never confusing)
+		// Hands-Free (cleanly marked M2.5)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Text(c.SettingsHandsFree).Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(tokInkMuted))
 			ui.Box().Style(s.Padding(s.Pad(2, 8)), s.Radius(999), s.Background(tokSurfaceSubtle), s.BorderWidth(1), s.BorderColor(tokBorder)).Children(func() {
@@ -1311,14 +2786,14 @@ func renderPracticeReplayTab(state *SettingsState, lang Language, c Copy) {
 		}
 	}
 
-	// Built-in Offline Practice Sandboxes Card
+	// Built-in Practice Sandboxes Card
 	ui.Column().Style(styleCard).Children(func() {
 		all := tutor.AllSandboxes()
 		for i, sb := range all {
 			spec := sb
-			title := spec.TitleZH
-			if lang == LangEN {
-				title = spec.TitleEN
+			title := spec.TitleEN
+			if lang == LangZH || lang == LangZHTW {
+				title = spec.TitleZH
 			}
 			passed := slices.Contains(completed, spec.ID)
 			if i > 0 {

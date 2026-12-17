@@ -72,7 +72,7 @@ if [[ ! -f packaging/assets/icon-1024.png ]]; then
   "$GO" run ./scripts/gen_icons.go
 fi
 
-LDFLAGS="-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION}"
+LDFLAGS="-s -w -X github.com/web-casa/divemakeup/internal/launcher.Version=${VERSION} -X github.com/web-casa/divemakeup/internal/ui.AppVersion=${VERSION}"
 ALL_CMDS=(
   dive
   dive-broker

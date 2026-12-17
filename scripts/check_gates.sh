@@ -88,7 +88,7 @@ check_forbidden_deps() {
 
 # Positive allowlist check for ADR-0002 / ADR-0004 read-only cmd/dive internal packages.
 # internal/ipc is permitted transitively ONLY via AST-audited internal/uiclient (direct imports of internal/ipc by cmd/dive or internal/ui are strictly forbidden below).
-M1_DIVE_ALLOWLIST_RE='^github\.com/web-casa/divemakeup/internal/(domain|dsl|control|decision|config|media|ui|uiclient|ipc|telemetry|ports|privacy|platform/observe|engine/tutor|engine/realtime|adapters/realtime/(qwen|gemini|mock)|adapters/mygo)($|/)'
+M1_DIVE_ALLOWLIST_RE='^github\.com/web-casa/divemakeup/internal/(domain|dsl|control|decision|config|media|ui|uiclient|ipc|telemetry|ports|privacy|platform/observe|engine/tutor|engine/realtime|adapters/realtime/(qwen|gemini|openai|custom|mock)|adapters/mygo)($|/)'
 
 check_dive_allowlist_selftest() {
   local bad_pkgs=(

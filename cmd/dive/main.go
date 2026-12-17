@@ -12,10 +12,10 @@ import (
 )
 
 func main() {
-	langFlag := flag.String("lang", "", "Optional UI language override: zh or en (empty follows saved config)")
+	langFlag := flag.String("lang", "", "Optional UI language override: system, zh, en, zh-TW, ja, de, ko, es, or fr (empty follows saved config / OS locale)")
 	configFlag := flag.String("config", "", "Optional path to config.json")
 	afterTCCFlag := flag.Bool("after-tcc-restart", false, "Resume macOS onboarding after Screen Recording TCC relaunch (UI resume only)")
-	providerFlag := flag.String("provider", "", "Optional provider override: mock, qwen, or gemini")
+	providerFlag := flag.String("provider", "", "Optional provider override: mock, qwen, gemini, openai, or custom")
 	sandboxFlag := flag.String("sandbox", "", "Optional startup offline sandbox: flyer_annotate, guide_finder, or mock_form")
 	markerFlag := flag.Bool("self-pollution-marker", false, "Render high-contrast self-pollution verification marker on Overlay")
 	smokeExitFlag := flag.Bool("smoke-exit", false, "Run offline ProviderMock smoke verification (zero network) and exit cleanly")
@@ -64,7 +64,7 @@ func main() {
 		Logger:                    logger,
 	}
 	if *langFlag != "" {
-		opts.Lang = ui.NormalizeLanguage(*langFlag)
+		opts.Lang = ui.NormalizeLanguagePref(*langFlag)
 		opts.LangExplicit = true
 	}
 	app := ui.NewDesktopAppWithOptions(opts)

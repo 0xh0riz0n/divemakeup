@@ -10,9 +10,20 @@
       <stop offset="55%" stop-color="#F1F7FF"/>
       <stop offset="100%" stop-color="#E8F3FF"/>
     </linearGradient>
-    <linearGradient id="emblem-bg-zh" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#E0F2FE"/>
-      <stop offset="100%" stop-color="#BAE6FD"/>
+    <linearGradient id="emblem-bg-zh" x1="80" y1="40" x2="432" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="70%" stop-color="#FAFDFE"/>
+      <stop offset="100%" stop-color="#F1F6FC"/>
+    </linearGradient>
+    <linearGradient id="emblem-ring-zh" x1="130" y1="130" x2="352" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#58C1F8"/>
+      <stop offset="48%" stop-color="#3C83F6"/>
+      <stop offset="100%" stop-color="#3052DF"/>
+    </linearGradient>
+    <linearGradient id="emblem-cursor-zh" x1="248" y1="248" x2="386" y2="386" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4CA9F6"/>
+      <stop offset="52%" stop-color="#3771EF"/>
+      <stop offset="100%" stop-color="#2E50DC"/>
     </linearGradient>
     <linearGradient id="sky-btn-zh" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#38BDF8"/>
@@ -37,11 +48,10 @@
 
   <!-- 左侧：品牌徽标、标题、定位与亮点胶囊 -->
   <g id="hero-copy-zh" transform="translate(52 44)">
-    <g id="brand-emblem-zh">
-      <rect x="0" y="0" width="60" height="60" rx="16" fill="url(#emblem-bg-zh)" stroke="#7DD3FC" stroke-width="1.5"/>
-      <path d="M 41 37 A 16 16 0 1 1 35 16" fill="none" stroke="#2563EB" stroke-width="4.5" stroke-linecap="round"/>
-      <circle cx="29" cy="30" r="5" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.5"/>
-      <path d="M 34 34 L 49 39 L 42 42 L 48 48 L 44 52 L 38 46 L 35 53 Z" fill="#0284C7"/>
+    <g id="brand-emblem-zh" transform="translate(-4 -4) scale(0.1328125)">
+      <path d="M 138.50 40.00 L 373.50 40.00 C 430.63 40.00 472.00 81.37 472.00 138.50 L 472.00 373.50 C 472.00 430.63 430.63 472.00 373.50 472.00 L 138.50 472.00 C 81.37 472.00 40.00 430.63 40.00 373.50 L 40.00 138.50 C 40.00 81.37 81.37 40.00 138.50 40.00 Z" fill="url(#emblem-bg-zh)" stroke="#D4E4FA" stroke-width="8"/>
+      <path d="M 251.95 357.72 A 114.00 114.00 0 1 1 357.72 251.95" stroke="url(#emblem-ring-zh)" stroke-width="28" stroke-linecap="round" fill="none"/>
+      <path d="M 267.11 252.38 A 11.50 11.50 0 0 0 252.38 267.11 L 293.31 380.02 A 11.50 11.50 0 0 0 314.21 381.61 L 336.03 341.61 A 14.00 14.00 0 0 1 341.61 336.03 L 381.61 314.21 A 11.50 11.50 0 0 0 380.02 293.31 Z" fill="url(#emblem-cursor-zh)"/>
     </g>
 
     <rect x="76" y="12" width="366" height="34" rx="17" fill="#FFFFFF" stroke="#CFE1FA" stroke-width="1.2"/>

@@ -30,8 +30,16 @@ type SessionPolicy struct {
 	region               QwenRegion
 	model                string
 	endpoint             string
+	customProtocol       CustomProtocol
 	workspaceID          string
 	secretKey            SecretKey
+	decisionStrategy     DecisionStrategy
+	decisionBackend      DecisionBackend
+	decisionModel        string
+	plannerEnabled       bool
+	plannerProtocol      CustomProtocol
+	plannerBaseURL       string
+	plannerModel         string
 	shareMode            domain.ShareMode
 	authorizedDisplayIDs []string
 	includeSecondaryTile bool
@@ -120,8 +128,16 @@ func BuildSessionPolicy(in SessionPolicyInput) (SessionPolicy, error) {
 		region:               in.Config.Provider.QwenRegion,
 		model:                in.Config.Provider.ActiveModel(),
 		endpoint:             endpoint,
+		customProtocol:       in.Config.Provider.EffectiveCustomProtocol(),
 		workspaceID:          strings.TrimSpace(in.Config.Provider.WorkspaceID),
 		secretKey:            in.Config.Provider.ActiveSecretKey(),
+		decisionStrategy:     in.Config.Decision.EffectiveStrategy(),
+		decisionBackend:      in.Config.Decision.EffectiveBackend(),
+		decisionModel:        in.Config.Decision.ActiveModel(),
+		plannerEnabled:       in.Config.Planner.Enabled,
+		plannerProtocol:      in.Config.Planner.EffectiveProtocol(),
+		plannerBaseURL:       strings.TrimSpace(in.Config.Planner.BaseURL),
+		plannerModel:         strings.TrimSpace(in.Config.Planner.Model),
 		shareMode:            mode,
 		authorizedDisplayIDs: authDisplays,
 		includeSecondaryTile: includeSecondary,
@@ -138,26 +154,37 @@ func BuildSessionPolicy(in SessionPolicyInput) (SessionPolicy, error) {
 	return p, nil
 }
 
-func (p SessionPolicy) SessionID() string                 { return p.sessionID }
-func (p SessionPolicy) Epoch() uint64                     { return p.epoch }
-func (p SessionPolicy) CreatedAt() time.Time              { return p.createdAt }
-func (p SessionPolicy) Provider() ProviderID              { return p.provider }
-func (p SessionPolicy) Region() QwenRegion                { return p.region }
-func (p SessionPolicy) Model() string                     { return p.model }
-func (p SessionPolicy) Endpoint() string                  { return p.endpoint }
-func (p SessionPolicy) WorkspaceID() string               { return p.workspaceID }
-func (p SessionPolicy) SecretKey() SecretKey              { return p.secretKey }
-func (p SessionPolicy) ShareMode() domain.ShareMode       { return p.shareMode }
-func (p SessionPolicy) IncludeSecondaryTile() bool        { return p.includeSecondaryTile }
-func (p SessionPolicy) MicAllowed() bool                  { return p.micAllowed }
-func (p SessionPolicy) HandsFreeAllowed() bool            { return p.handsFreeAllowed }
-func (p SessionPolicy) ProtectTerminals() bool            { return p.protectTerminals }
-func (p SessionPolicy) MaxJPEGBytes() int                 { return p.maxJPEGBytes }
-func (p SessionPolicy) MaxSessionDuration() time.Duration { return p.maxSessionDuration }
-func (p SessionPolicy) SoftCostWarningUSD() float64       { return p.softCostWarningUSD }
-func (p SessionPolicy) HardCostLimitUSD() float64         { return p.hardCostLimitUSD }
-func (p SessionPolicy) PolicyHash() string                { return p.policyHash }
-func (p SessionPolicy) ScreenSharingAllowed() bool        { return p.shareMode != domain.ShareDisabled }
+func (p SessionPolicy) SessionID() string              { return p.sessionID }
+func (p SessionPolicy) Epoch() uint64                  { return p.epoch }
+func (p SessionPolicy) CreatedAt() time.Time           { return p.createdAt }
+func (p SessionPolicy) Provider() ProviderID           { return p.provider }
+func (p SessionPolicy) Region() QwenRegion             { return p.region }
+func (p SessionPolicy) Model() string                  { return p.model }
+func (p SessionPolicy) Endpoint() string               { return p.endpoint }
+func (p SessionPolicy) CustomProtocol() CustomProtocol { return p.customProtocol }
+func (p SessionPolicy) CustomAPIKeyOptional() bool {
+	return p.provider == ProviderCustom && IsLoopbackEndpoint(p.endpoint)
+}
+func (p SessionPolicy) WorkspaceID() string                { return p.workspaceID }
+func (p SessionPolicy) SecretKey() SecretKey               { return p.secretKey }
+func (p SessionPolicy) DecisionStrategy() DecisionStrategy { return p.decisionStrategy }
+func (p SessionPolicy) DecisionBackend() DecisionBackend   { return p.decisionBackend }
+func (p SessionPolicy) DecisionModel() string              { return p.decisionModel }
+func (p SessionPolicy) PlannerEnabled() bool               { return p.plannerEnabled }
+func (p SessionPolicy) PlannerProtocol() CustomProtocol    { return p.plannerProtocol }
+func (p SessionPolicy) PlannerBaseURL() string             { return p.plannerBaseURL }
+func (p SessionPolicy) PlannerModel() string               { return p.plannerModel }
+func (p SessionPolicy) ShareMode() domain.ShareMode        { return p.shareMode }
+func (p SessionPolicy) IncludeSecondaryTile() bool         { return p.includeSecondaryTile }
+func (p SessionPolicy) MicAllowed() bool                   { return p.micAllowed }
+func (p SessionPolicy) HandsFreeAllowed() bool             { return p.handsFreeAllowed }
+func (p SessionPolicy) ProtectTerminals() bool             { return p.protectTerminals }
+func (p SessionPolicy) MaxJPEGBytes() int                  { return p.maxJPEGBytes }
+func (p SessionPolicy) MaxSessionDuration() time.Duration  { return p.maxSessionDuration }
+func (p SessionPolicy) SoftCostWarningUSD() float64        { return p.softCostWarningUSD }
+func (p SessionPolicy) HardCostLimitUSD() float64          { return p.hardCostLimitUSD }
+func (p SessionPolicy) PolicyHash() string                 { return p.policyHash }
+func (p SessionPolicy) ScreenSharingAllowed() bool         { return p.shareMode != domain.ShareDisabled }
 
 // WithEpoch derives a new immutable SessionPolicy advancing monotonically to nextEpoch
 // without altering any authorized privacy, provider, or display-sharing boundaries.
@@ -214,11 +241,20 @@ func (p SessionPolicy) RequiresReauthorization(next SessionPolicy) (bool, []stri
 	if p.endpoint != next.endpoint {
 		diffs = append(diffs, "endpoint")
 	}
+	if p.provider == ProviderCustom && p.customProtocol != next.customProtocol {
+		diffs = append(diffs, "custom_protocol")
+	}
 	if p.workspaceID != next.workspaceID {
 		diffs = append(diffs, "workspace_id")
 	}
 	if p.secretKey != next.secretKey {
 		diffs = append(diffs, "secret_key")
+	}
+	if p.decisionStrategy != next.decisionStrategy || p.decisionBackend != next.decisionBackend || p.decisionModel != next.decisionModel {
+		diffs = append(diffs, "decision_model")
+	}
+	if p.plannerEnabled != next.plannerEnabled || (p.plannerEnabled && (p.plannerProtocol != next.plannerProtocol || p.plannerBaseURL != next.plannerBaseURL || p.plannerModel != next.plannerModel)) {
+		diffs = append(diffs, "planner_model")
 	}
 	if p.shareMode != next.shareMode {
 		diffs = append(diffs, "share_mode")
@@ -303,8 +339,20 @@ func computePolicyHash(p SessionPolicy) string {
 	writeStr("region", string(p.region))
 	writeStr("model", p.model)
 	writeStr("endpoint", p.endpoint)
+	if p.provider == ProviderCustom {
+		writeStr("custom_protocol", string(p.customProtocol))
+	}
 	writeStr("workspace", p.workspaceID)
 	writeStr("secret_key", string(p.secretKey))
+	writeStr("decision_strategy", string(p.decisionStrategy))
+	writeStr("decision_backend", string(p.decisionBackend))
+	writeStr("decision_model", p.decisionModel)
+	writeStr("planner_enabled", fmt.Sprintf("%t", p.plannerEnabled))
+	if p.plannerEnabled {
+		writeStr("planner_protocol", string(p.plannerProtocol))
+		writeStr("planner_base_url", p.plannerBaseURL)
+		writeStr("planner_model", p.plannerModel)
+	}
 	writeStr("share_mode", fmt.Sprintf("%d", p.shareMode))
 	writeSlice("displays", p.authorizedDisplayIDs)
 	writeStr("secondary", fmt.Sprintf("%t", p.includeSecondaryTile))

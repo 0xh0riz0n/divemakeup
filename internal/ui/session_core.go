@@ -13,11 +13,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	customprov "github.com/web-casa/divemakeup/internal/adapters/realtime/custom"
 	"github.com/web-casa/divemakeup/internal/adapters/realtime/gemini"
 	mockprov "github.com/web-casa/divemakeup/internal/adapters/realtime/mock"
+	openaiprov "github.com/web-casa/divemakeup/internal/adapters/realtime/openai"
 	"github.com/web-casa/divemakeup/internal/adapters/realtime/qwen"
 	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
+	"github.com/web-casa/divemakeup/internal/decision"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/engine/realtime"
 	"github.com/web-casa/divemakeup/internal/engine/tutor"
@@ -155,6 +158,7 @@ type SessionCore struct {
 	opMu            sync.Mutex
 	transitioning   bool
 	cfg             config.Config
+	decisionRouter  *decision.Router
 	onboarding      *control.OnboardingMachine
 	activeEngine    *tutor.TutorEngine
 	activePolicy    *config.SessionPolicy
@@ -176,7 +180,7 @@ type SessionCore struct {
 	hfEpoch  uint64
 }
 
-// DefaultProviderBuilder constructs the verified M1 provider (mock, qwen, or gemini).
+// DefaultProviderBuilder constructs the verified read-only provider (mock, qwen, gemini, openai, or custom).
 func DefaultProviderBuilder(policy config.SessionPolicy, secrets config.SecretReader, budget *control.SessionBudget) (realtime.Provider, error) {
 	switch policy.Provider() {
 	case config.ProviderMock:
@@ -194,6 +198,26 @@ func DefaultProviderBuilder(policy config.SessionPolicy, secrets config.SecretRe
 			return nil, config.ErrSecretStoreUnsupported
 		}
 		return gemini.NewProvider(gemini.Options{
+			Secrets: secrets,
+			Budget:  budget,
+		})
+	case config.ProviderOpenAI:
+		if secrets == nil {
+			return nil, config.ErrSecretStoreUnsupported
+		}
+		return openaiprov.NewProvider(openaiprov.Options{
+			Secrets: secrets,
+			Budget:  budget,
+		})
+	case config.ProviderCustom:
+		if secrets == nil {
+			if policy.CustomAPIKeyOptional() {
+				secrets = config.NewMemorySecretStore()
+			} else {
+				return nil, config.ErrSecretStoreUnsupported
+			}
+		}
+		return customprov.NewProvider(customprov.Options{
 			Secrets: secrets,
 			Budget:  budget,
 		})
@@ -289,7 +313,130 @@ func NewSessionCore(opts SessionCoreOptions) *SessionCore {
 		onboarding:  onb,
 	}
 	sc.applyRuntimePreferences(cfg)
+	sc.rebuildDecisionRouterLocked()
 	return sc
+}
+
+// ActiveDecisionRouter returns the live L0/L1 tiered decision router synchronized with Config & SecretStore.
+func (c *SessionCore) ActiveDecisionRouter() *decision.Router {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if c.decisionRouter == nil {
+		c.rebuildDecisionRouterLocked()
+	}
+	return c.decisionRouter
+}
+
+func (c *SessionCore) rebuildDecisionRouterLocked() {
+	router, err := BuildDecisionRouter(c.cfg.Decision, c.secrets)
+	if err != nil {
+		c.logger.Warn("decision router fell back to L0 local heuristics", "err", err)
+		c.decisionRouter = decision.NewRouter(decision.RouterOptions{
+			Strategy: decision.StrategyLocalFirst,
+			Cache:    decision.NewCache(256, 5*time.Second, c.nowFn),
+		})
+		return
+	}
+	c.decisionRouter = router
+}
+
+// BuildDecisionRouter constructs a live L0/L1 tiered decision.Router from cfg and secrets.
+func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader) (*decision.Router, error) {
+	strat := decision.StrategyLocalFirst
+	switch cfg.EffectiveStrategy() {
+	case config.DecisionStrategyHybrid:
+		strat = decision.StrategyHybrid
+	case config.DecisionStrategyLocalOnly:
+		return decision.NewRouter(decision.RouterOptions{
+			Strategy: decision.StrategyLocalFirst,
+			Cache:    decision.NewCache(256, 5*time.Second, nil),
+		}), nil
+	}
+
+	opts := decision.RouterOptions{
+		Strategy: strat,
+		Cache:    decision.NewCache(256, 5*time.Second, nil),
+	}
+
+	switch cfg.EffectiveBackend() {
+	case config.DecisionBackendLocal:
+		return decision.NewRouter(opts), nil
+
+	case config.DecisionBackendGemini:
+		if secrets == nil {
+			return nil, config.ErrSecretStoreUnsupported
+		}
+		eng, err := decision.NewGeminiDecisionEngine(decision.GeminiDecisionOptions{
+			Model: cfg.ActiveModel(),
+			Secret: func() ([]byte, error) {
+				if k, err := secrets.Get(config.SecretKeyDecisionGeminiAPIKey); err == nil && len(k) > 0 {
+					return k, nil
+				}
+				// Seamless fallback to main Gemini Live key if user did not set a separate Decision key.
+				return secrets.Get(config.SecretKeyGeminiAPIKey)
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		opts.L1Dedicated = eng
+		return decision.NewRouter(opts), nil
+
+	case config.DecisionBackendClef:
+		if secrets == nil {
+			return nil, config.ErrSecretStoreUnsupported
+		}
+		if strings.TrimSpace(cfg.ClefAccountID) == "" {
+			return nil, errors.New("decision: clef_account_id is required")
+		}
+		eng, err := decision.NewClefDecisionEngine(decision.ClefDecisionOptions{
+			AccountID: strings.TrimSpace(cfg.ClefAccountID),
+			Model:     cfg.ActiveModel(),
+			Secret: func() ([]byte, error) {
+				return secrets.Get(config.SecretKeyDecisionClefAPIKey)
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		opts.L1Dedicated = eng
+		return decision.NewRouter(opts), nil
+
+	case config.DecisionBackendStructured:
+		ep, err := config.VerifyCustomHTTPEndpoint(cfg.StructuredURL)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasSuffix(ep, "/chat/completions") {
+			ep = strings.TrimRight(ep, "/") + "/chat/completions"
+		}
+		secretFn := func() ([]byte, error) {
+			if secrets == nil {
+				if config.IsLoopbackEndpoint(ep) {
+					return nil, nil
+				}
+				return nil, config.ErrSecretStoreUnsupported
+			}
+			k, err := secrets.Get(config.SecretKeyDecisionCustomAPIKey)
+			if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
+				return nil, nil
+			}
+			return k, err
+		}
+		eng, err := decision.NewStructuredDecisionEngine(decision.StructuredDecisionOptions{
+			Endpoint: ep,
+			Model:    cfg.ActiveModel(),
+			Secret:   secretFn,
+		})
+		if err != nil {
+			return nil, err
+		}
+		opts.L2Structured = eng
+		return decision.NewRouter(opts), nil
+
+	default:
+		return decision.NewRouter(opts), nil
+	}
 }
 
 func (c *SessionCore) applyRuntimePreferences(cfg config.Config) {
@@ -339,9 +486,9 @@ func (c *SessionCore) ApplyEphemeralConfig(cfg config.Config) error {
 
 // SaveLanguage persists only UI.Language cleanly without disrupting or reauthorizing active sessions (Audit P1-10).
 func (c *SessionCore) SaveLanguage(lang string) error {
-	cleanLang := strings.ToLower(strings.TrimSpace(lang))
-	if cleanLang != "en" {
-		cleanLang = "zh"
+	cleanLang := config.NormalizeLanguageCode(lang)
+	if cleanLang == "" {
+		cleanLang = "system"
 	}
 	c.opMu.Lock()
 	if c.closed {
@@ -635,6 +782,13 @@ func (c *SessionCore) SaveAPIKey(key config.SecretKey, keyBytes []byte) error {
 		return err
 	}
 
+	c.opMu.Lock()
+	if key == config.SecretKeyDecisionGeminiAPIKey || key == config.SecretKeyGeminiAPIKey ||
+		key == config.SecretKeyDecisionClefAPIKey || key == config.SecretKeyDecisionCustomAPIKey {
+		c.rebuildDecisionRouterLocked()
+	}
+	c.opMu.Unlock()
+
 	// If the updated/deleted key belongs to the active cloud provider, revoke the live session via ReauthGate.
 	c.opMu.Lock()
 	needsReauth := c.activePolicy != nil && c.activePolicy.SecretKey() == key && key != ""
@@ -652,6 +806,170 @@ func (c *SessionCore) SaveAPIKey(key config.SecretKey, keyBytes []byte) error {
 		c.emitIssue(control.NewIssue(control.IssueReauthorizationRequired))
 	}
 	return nil
+}
+
+// TestProviderConnection performs a read-only, zero-secret connectivity and auth probe
+// against the candidate provider configuration without mutating active sessions or persisted config.
+// If draftKey is non-empty, it is used in-memory for the probe and zeroed before returning.
+func (c *SessionCore) TestProviderConnection(ctx context.Context, cfg config.Config, draftKey []byte) (time.Duration, error) {
+	defer config.ZeroBytes(draftKey)
+
+	clean := cfg.Clone()
+	clean.Share.DefaultShareMode = domain.ShareDisabled
+	clean.Share.AuthorizedDisplayIDs = []string{}
+	if err := clean.Validate(); err != nil {
+		return 0, err
+	}
+	if clean.Provider.Active == config.ProviderMock {
+		return 0, nil
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	// Build a temporary SecretReader preferring an unsaved draftKey over stored OS Keychain credentials.
+	var reader config.SecretReader = c.secrets
+	sk := clean.Provider.ActiveSecretKey()
+	trimmedDraft := strings.TrimSpace(string(draftKey))
+	if trimmedDraft != "" && sk != "" {
+		mem := config.NewMemorySecretStore()
+		b := []byte(trimmedDraft)
+		err := mem.Set(sk, b)
+		config.ZeroBytes(b)
+		if err != nil {
+			return 0, err
+		}
+		reader = mem
+	}
+
+	if clean.Provider.Active == config.ProviderCustom {
+		var keyBytes []byte
+		if reader != nil {
+			if k, err := reader.Get(config.SecretKeyCustomAPIKey); err == nil {
+				keyBytes = k
+			} else if !config.IsSecretMissing(err) {
+				return 0, err
+			}
+		}
+		defer config.ZeroBytes(keyBytes)
+		return customprov.ProbeConnection(probeCtx, clean.Provider.EffectiveCustomProtocol(), clean.Provider.CustomBaseURL, clean.Provider.CustomModel, keyBytes)
+	}
+
+	if reader == nil {
+		return 0, config.ErrSecretStoreUnsupported
+	}
+	if has, err := reader.Has(sk); err != nil {
+		return 0, err
+	} else if !has {
+		return 0, config.ErrSecretNotFound
+	}
+
+	pol, err := config.BuildSessionPolicy(config.SessionPolicyInput{
+		Config:    clean,
+		SessionID: "probe-conn",
+		Epoch:     1,
+		CreatedAt: c.nowFn(),
+	})
+	if err != nil {
+		return 0, err
+	}
+	prov, err := c.buildProv(pol, reader, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = prov.Close() }()
+
+	start := time.Now()
+	if err := prov.Connect(probeCtx, pol); err != nil {
+		return time.Since(start), err
+	}
+	return time.Since(start), nil
+}
+
+// TestDecisionConnection runs a lightweight read-only single-predicate probe against the
+// configured L1 Decision model without mutating active sessions or persisted config.
+func (c *SessionCore) TestDecisionConnection(ctx context.Context, cfg config.Config, draftKey []byte) (time.Duration, error) {
+	defer config.ZeroBytes(draftKey)
+
+	clean := cfg.Clone()
+	if err := clean.Validate(); err != nil {
+		return 0, err
+	}
+	if clean.Decision.EffectiveStrategy() == config.DecisionStrategyLocalOnly || clean.Decision.EffectiveBackend() == config.DecisionBackendLocal {
+		return 0, nil
+	}
+
+	// Build temporary SecretReader preferring unsaved draftKey over stored OS Keychain keys.
+	var reader config.SecretReader = c.secrets
+	sk := clean.Decision.ActiveSecretKey()
+	trimmedDraft := strings.TrimSpace(string(draftKey))
+	if trimmedDraft != "" && sk != "" {
+		mem := config.NewMemorySecretStore()
+		b := []byte(trimmedDraft)
+		err := mem.Set(sk, b)
+		config.ZeroBytes(b)
+		if err != nil {
+			return 0, err
+		}
+		reader = mem
+	}
+
+	probeCfg := clean.Decision
+	// Force Hybrid during explicit connectivity probe so L1/L2 backend is actually exercised!
+	probeCfg.Strategy = config.DecisionStrategyHybrid
+	router, err := BuildDecisionRouter(probeCfg, reader)
+	if err != nil {
+		return 0, err
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	obs := &domain.ObservationSnapshot{
+		ObservationID: "probe-obs-1",
+		SessionID:     "probe-decision",
+		Epoch:         1,
+		CapturedAt:    c.nowFn(),
+		ActiveWindow: domain.WindowIdentity{
+			AppID:     "com.webcasa.divemakeup.probe",
+			Title:     "Connectivity Health Check",
+			Integrity: domain.IntegrityMedium,
+		},
+	}
+	start := time.Now()
+	_, err = router.Decide(probeCtx, obs, []decision.Question{
+		{
+			Name:         "probe_ready",
+			Kind:         decision.KindPredicate,
+			Instructions: "Is the observed window titled Connectivity Health Check?",
+		},
+	})
+	return time.Since(start), err
+}
+
+// TestPlannerConnection runs a zero-secret read-only reachability & auth probe against the
+// independent L3 General Planner LLM (e.g. DeepSeek, Claude, GPT, OpenRouter, local Ollama).
+func (c *SessionCore) TestPlannerConnection(ctx context.Context, cfg config.Config, draftKey []byte) (time.Duration, error) {
+	defer config.ZeroBytes(draftKey)
+
+	clean := cfg.Clone()
+	if err := clean.Validate(); err != nil {
+		return 0, err
+	}
+	var keyBytes []byte
+	trimmedDraft := strings.TrimSpace(string(draftKey))
+	if trimmedDraft != "" {
+		keyBytes = []byte(trimmedDraft)
+	} else if c.secrets != nil {
+		if k, err := c.secrets.Get(config.SecretKeyPlannerAPIKey); err == nil {
+			keyBytes = k
+		} else if !config.IsSecretMissing(err) {
+			return 0, err
+		}
+	}
+	defer config.ZeroBytes(keyBytes)
+
+	return customprov.ProbeConnection(ctx, clean.Planner.EffectiveProtocol(), clean.Planner.BaseURL, clean.Planner.Model, keyBytes)
 }
 
 // HasAPIKey reports whether key exists in the OS SecretStore (zeroing fetched bytes immediately).
@@ -699,6 +1017,7 @@ func (c *SessionCore) SaveConfig(newCfg config.Config) (reauthTriggered bool, di
 
 	oldRoute := c.cfg.Audio.OutputRoute
 	c.cfg = clean
+	c.rebuildDecisionRouterLocked()
 
 	var oldEngine *tutor.TutorEngine
 	var staleSandboxEngine *tutor.TutorEngine
@@ -982,20 +1301,26 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 
 	var secretReader config.SecretReader
 	if sk := cfg.Provider.ActiveSecretKey(); sk != "" {
+		keyOptional := cfg.Provider.Active == config.ProviderCustom && config.IsLoopbackEndpoint(cfg.Provider.CustomBaseURL)
 		if c.secrets == nil {
-			c.emitIssue(control.NewIssue(control.IssueSecretStoreUnavailable))
-			return config.ErrSecretStoreUnsupported
+			if keyOptional {
+				secretReader = config.NewMemorySecretStore()
+			} else {
+				c.emitIssue(control.NewIssue(control.IssueSecretStoreUnavailable))
+				return config.ErrSecretStoreUnsupported
+			}
+		} else {
+			has, err := c.secrets.Has(sk)
+			if err != nil && !keyOptional {
+				c.emitIssue(control.ClassifyError(err))
+				return err
+			}
+			if !has && !keyOptional {
+				c.emitIssue(control.NewIssue(control.IssueAPIKeyMissing))
+				return config.ErrSecretNotFound
+			}
+			secretReader = c.secrets
 		}
-		has, err := c.secrets.Has(sk)
-		if err != nil {
-			c.emitIssue(control.ClassifyError(err))
-			return err
-		}
-		if !has {
-			c.emitIssue(control.NewIssue(control.IssueAPIKeyMissing))
-			return config.ErrSecretNotFound
-		}
-		secretReader = c.secrets
 	}
 
 	perms := c.queryPermissions()
