@@ -49,6 +49,7 @@ mkdir -p "$OUT_DIR"
 OUT_ABS="$(cd "$OUT_DIR" && pwd)"
 
 SIGNING_ID="${APPLE_SIGNING_IDENTITY:-}"
+SIGNING_KEYCHAIN="${APPLE_SIGNING_KEYCHAIN:-}"
 REQUIRE_SIGNING="${REQUIRE_SIGNING:-0}"
 REQUIRE_NOTARIZATION="${REQUIRE_NOTARIZATION:-0}"
 IS_DARWIN=0
@@ -62,6 +63,61 @@ if [[ "$REQUIRE_SIGNING" == "1" ]]; then
     exit 1
   fi
 fi
+
+# Helper for codesign with optional explicit temporary keychain (prevents keychain search-list ambiguity in CI).
+run_codesign() {
+  if [[ -n "$SIGNING_KEYCHAIN" ]]; then
+    codesign --keychain "$SIGNING_KEYCHAIN" "$@"
+  else
+    codesign "$@"
+  fi
+}
+
+# Helper for Apple Notarization supporting 3 credential modes:
+#   1. App Store Connect API Key (APPLE_NOTARY_KEY_PATH + APPLE_NOTARY_KEY_ID + APPLE_NOTARY_ISSUER_ID)
+#   2. Apple ID + App-Specific Password + Team ID (APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID)
+#   3. Local keychain profile (APPLE_NOTARY_PROFILE)
+# Never echoes secret values; on failure fetches Apple notarization log for diagnostics.
+submit_notary() {
+  local artifact="$1"
+  local label="$2"
+  local out_json="${WORK_DIR}/notary-${label}.json"
+  local auth_args=()
+  if [[ "$HAS_NOTARY_KEY" -eq 1 ]]; then
+    auth_args=(--key "$APPLE_NOTARY_KEY_PATH" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID")
+  elif [[ "$HAS_NOTARY_APPLE_ID" -eq 1 ]]; then
+    auth_args=(--apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID")
+  elif [[ "$HAS_NOTARY_PROFILE" -eq 1 ]]; then
+    auth_args=(--keychain-profile "$APPLE_NOTARY_PROFILE")
+  else
+    echo "FAIL: submit_notary called without notarization credentials" >&2
+    return 1
+  fi
+
+  echo "  -> Submitting ${label} for Apple notarization (xcrun notarytool)"
+  set +e
+  xcrun notarytool submit "$artifact" "${auth_args[@]}" --wait --output-format json > "$out_json"
+  local rc=$?
+  set -e
+
+  local status=""
+  local sub_id=""
+  if [[ -s "$out_json" ]]; then
+    status="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("status",""))' "$out_json" 2>/dev/null || true)"
+    sub_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("id",""))' "$out_json" 2>/dev/null || true)"
+  fi
+  echo "  -> Notarization (${label}): exit=${rc} status=${status:-unknown} id=${sub_id:-unknown}"
+  if [[ "$rc" -ne 0 || "$status" != "Accepted" ]]; then
+    if [[ -n "$sub_id" ]]; then
+      echo "  -> Fetching Apple notarization log for submission ${sub_id}:" >&2
+      xcrun notarytool log "$sub_id" "${auth_args[@]}" >&2 || true
+    else
+      cat "$out_json" >&2 || true
+    fi
+    return 1
+  fi
+  return 0
+}
 
 # Artifact suffix strictly reflects ACTUAL signing state performed on Darwin (Codex 7.2 P1).
 SIGNED_DEV_ID=0
@@ -132,17 +188,17 @@ if [[ "$IS_DARWIN" -eq 1 ]]; then
 
   if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
     echo "  -> Developer ID bottom-up signing (Hardened Runtime + least-privilege entitlements)"
-    codesign --force --options runtime --timestamp \
+    run_codesign --force --options runtime --timestamp \
       --entitlements "$ENT_DIVE" \
       --sign "$SIGNING_ID" \
       "${MACOS_DIR}/dive"
     for target in "${NON_AUDIO_TARGETS[@]}"; do
-      codesign --force --options runtime --timestamp \
+      run_codesign --force --options runtime --timestamp \
         --entitlements "$ENT_BASE" \
         --sign "$SIGNING_ID" \
         "$target"
     done
-    codesign --force --options runtime --timestamp \
+    run_codesign --force --options runtime --timestamp \
       --entitlements "$ENT_BASE" \
       --sign "$SIGNING_ID" \
       "$APP_DIR"
@@ -160,33 +216,29 @@ if [[ "$IS_DARWIN" -eq 1 ]]; then
   for target in "${NON_AUDIO_TARGETS[@]}"; do
     codesign --verify --strict --verbose=2 "$target"
   done
-  codesign --verify --strict --verbose=2 "$APP_DIR"
+  codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 
   # Notarize & staple DiveMakeup.app BEFORE creating .app.tar.gz so standalone tarballs carry stapled tickets (Codex 7.2 P1).
   if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
     HAS_NOTARY_KEY=0
+    HAS_NOTARY_APPLE_ID=0
     HAS_NOTARY_PROFILE=0
     if [[ -n "${APPLE_NOTARY_KEY_PATH:-}" && -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
       HAS_NOTARY_KEY=1
+    elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+      HAS_NOTARY_APPLE_ID=1
     elif [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
       HAS_NOTARY_PROFILE=1
     fi
 
-    if [[ "$HAS_NOTARY_KEY" -eq 1 || "$HAS_NOTARY_PROFILE" -eq 1 ]]; then
+    if [[ "$HAS_NOTARY_KEY" -eq 1 || "$HAS_NOTARY_APPLE_ID" -eq 1 || "$HAS_NOTARY_PROFILE" -eq 1 ]]; then
       APP_ZIP="${WORK_DIR}/DiveMakeup-app-notary.zip"
       ditto -c -k --keepParent "$APP_DIR" "$APP_ZIP"
-      echo "  -> Submitting DiveMakeup.app for Apple notarization"
-      if [[ "$HAS_NOTARY_KEY" -eq 1 ]]; then
-        xcrun notarytool submit "$APP_ZIP" \
-          --key "$APPLE_NOTARY_KEY_PATH" \
-          --key-id "$APPLE_NOTARY_KEY_ID" \
-          --issuer "$APPLE_NOTARY_ISSUER_ID" \
-          --wait
-      else
-        xcrun notarytool submit "$APP_ZIP" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
-      fi
+      submit_notary "$APP_ZIP" "app"
       xcrun stapler staple "$APP_DIR"
       xcrun stapler validate "$APP_DIR"
+      echo "  -> Verifying Gatekeeper assessment for DiveMakeup.app (spctl)"
+      spctl -a -vvv -t exec "$APP_DIR"
       NOTARIZED=1
     elif [[ "$REQUIRE_NOTARIZATION" == "1" ]]; then
       echo "FAIL: REQUIRE_NOTARIZATION=1 but Apple notarization credentials are missing" >&2
@@ -209,7 +261,7 @@ ARTIFACTS=("$TAR_NAME")
 if [[ "$IS_DARWIN" -eq 1 ]] && command -v hdiutil >/dev/null 2>&1; then
   DMG_STAGE="${WORK_DIR}/dmg-stage"
   mkdir -p "$DMG_STAGE"
-  cp -R "$APP_DIR" "${DMG_STAGE}/DiveMakeup.app"
+  ditto "$APP_DIR" "${DMG_STAGE}/DiveMakeup.app"
   ln -s /Applications "${DMG_STAGE}/Applications"
 
   DMG_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${SUFFIX}.dmg"
@@ -223,21 +275,14 @@ if [[ "$IS_DARWIN" -eq 1 ]] && command -v hdiutil >/dev/null 2>&1; then
     "$DMG_PATH"
 
   if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
-    codesign --force --timestamp --sign "$SIGNING_ID" "$DMG_PATH"
+    run_codesign --force --timestamp --sign "$SIGNING_ID" "$DMG_PATH"
     codesign --verify --strict --verbose=2 "$DMG_PATH"
     if [[ "$NOTARIZED" -eq 1 ]]; then
-      echo "  -> Submitting DMG for Apple notarization"
-      if [[ -n "${APPLE_NOTARY_KEY_PATH:-}" && -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
-        xcrun notarytool submit "$DMG_PATH" \
-          --key "$APPLE_NOTARY_KEY_PATH" \
-          --key-id "$APPLE_NOTARY_KEY_ID" \
-          --issuer "$APPLE_NOTARY_ISSUER_ID" \
-          --wait
-      else
-        xcrun notarytool submit "$DMG_PATH" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
-      fi
+      submit_notary "$DMG_PATH" "dmg"
       xcrun stapler staple "$DMG_PATH"
       xcrun stapler validate "$DMG_PATH"
+      echo "  -> Verifying Gatekeeper assessment for DMG (spctl)"
+      spctl -a -vvv -t open --context context:primary-signature "$DMG_PATH"
     fi
   fi
   echo "  -> Wrote ${DMG_PATH}"

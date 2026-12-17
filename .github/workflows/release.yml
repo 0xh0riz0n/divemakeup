@@ -9,7 +9,12 @@ on:
       version:
         description: "Release version (strict semver X.Y.Z or X.Y.Z-rc.1)"
         required: true
-        default: "0.2.0"
+        default: "0.2.2-rc.1"
+      require_macos_signing:
+        description: "Fail closed if Apple Developer ID signing or notarization is unavailable"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -88,30 +93,54 @@ jobs:
 
       - name: Import Apple Developer ID signing certificate (if configured)
         env:
-          P12_B64: ${{ secrets.APPLE_SIGNING_P12_B64 }}
-          P12_PASS: ${{ secrets.APPLE_SIGNING_P12_PASSWORD }}
-          SIGN_ID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          P12_B64: ${{ secrets.APPLE_SIGNING_P12_B64 || secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          P12_PASS: ${{ secrets.APPLE_SIGNING_P12_PASSWORD || '' }}
+          SIGN_ID_OVERRIDE: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           NOTARY_KEY_B64: ${{ secrets.APPLE_NOTARY_KEY_B64 }}
+          REQUIRE_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.require_macos_signing }}
         run: |
-          if [[ -z "$P12_B64" || -z "$SIGN_ID" ]]; then
+          if [[ -z "$P12_B64" ]]; then
+            if [[ "$REQUIRE_MACOS_SIGNING" == "true" ]]; then
+              echo "FAIL: Apple Developer ID signing certificate secret is missing (expected MACOS_CERTIFICATE_P12_BASE64 or APPLE_SIGNING_P12_B64)" >&2
+              exit 1
+            fi
             echo "No Apple Developer ID certificate configured; proceeding with ad-hoc dev bundle."
             exit 0
           fi
           KEYCHAIN_PASS="$(openssl rand -hex 24)"
           KEYCHAIN_PATH="$RUNNER_TEMP/divemakeup-signing.keychain-db"
           P12_PATH="$RUNNER_TEMP/divemakeup-cert.p12"
-          printf '%s' "$P12_B64" | base64 --decode > "$P12_PATH"
+          if ! printf '%s' "$P12_B64" | base64 --decode > "$P12_PATH" 2>/dev/null; then
+            printf '%s' "$P12_B64" | base64 -D > "$P12_PATH"
+          fi
           chmod 0600 "$P12_PATH"
           security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security import "$P12_PATH" -P "$P12_PASS" -T /usr/bin/codesign -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$P12_PATH" -k "$KEYCHAIN_PATH" -P "$P12_PASS" -T /usr/bin/codesign -T /usr/bin/security -f pkcs12
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH" >/dev/null
           rm -f "$P12_PATH"
+
+          SIGN_ID="$SIGN_ID_OVERRIDE"
+          if [[ -z "$SIGN_ID" ]]; then
+            SIGN_ID="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F '"' '/Developer ID Application:/ { print $2; exit }')"
+          fi
+          if [[ -z "$SIGN_ID" ]]; then
+            echo "FAIL: no valid 'Developer ID Application' identity found in imported P12 keychain" >&2
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH" >&2 || true
+            exit 1
+          fi
+          echo "Resolved Developer ID identity: ${SIGN_ID}"
+          echo "APPLE_SIGNING_IDENTITY=$SIGN_ID" >> "$GITHUB_ENV"
+          echo "APPLE_SIGNING_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
           if [[ -n "$NOTARY_KEY_B64" ]]; then
             NOTARY_PATH="$RUNNER_TEMP/AuthKey.p8"
-            printf '%s' "$NOTARY_KEY_B64" | base64 --decode > "$NOTARY_PATH"
+            if ! printf '%s' "$NOTARY_KEY_B64" | base64 --decode > "$NOTARY_PATH" 2>/dev/null; then
+              printf '%s' "$NOTARY_KEY_B64" | base64 -D > "$NOTARY_PATH"
+            fi
             chmod 0600 "$NOTARY_PATH"
             echo "APPLE_NOTARY_KEY_PATH=$NOTARY_PATH" >> "$GITHUB_ENV"
           fi
@@ -120,20 +149,33 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
           TARGET_ARCH: ${{ matrix.arch }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          REQUIRE_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.require_macos_signing }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           GO_BIN="$(command -v go)"
           export GO_BIN
+          REQ_SIGN=0
+          REQ_NOTARY=0
+          if [[ "$REQUIRE_MACOS_SIGNING" == "true" ]]; then
+            REQ_SIGN=1
+            REQ_NOTARY=1
+          fi
           VERSION="$RELEASE_VERSION" \
           ARCH="$TARGET_ARCH" \
           OUT_DIR="dist-release" \
+          REQUIRE_SIGNING="$REQ_SIGN" \
+          REQUIRE_NOTARIZATION="$REQ_NOTARY" \
           ./scripts/package_macos.sh
 
       - name: Cleanup temporary signing keychain & key
         if: always()
         run: |
+          security default-keychain -d user -s login.keychain-db 2>/dev/null || true
+          security list-keychain -d user -s login.keychain-db 2>/dev/null || true
           security delete-keychain "$RUNNER_TEMP/divemakeup-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/divemakeup-cert.p12" "$RUNNER_TEMP/AuthKey.p8"
 
@@ -303,7 +345,7 @@ jobs:
 
           | Platform | Architecture | Packages | Notes |
           | :--- | :--- | :--- | :--- |
-          | **macOS 14+** | Apple Silicon (`arm64`) / Intel (`amd64`) | `.dmg`, `.app.tar.gz` | Native ScreenCaptureKit, CoreGraphics, AudioCapture, CGEventTap. Ad-hoc signed unless Apple Developer ID secrets are configured. |
+          | **macOS 14+** | Apple Silicon (`arm64`) / Intel (`amd64`) | `.dmg`, `.app.tar.gz` | Native ScreenCaptureKit, CoreGraphics, AudioCapture, CGEventTap. Signed with Apple Developer ID Application (Hardened Runtime), Apple notarized, and stapled for Gatekeeper. |
           | **Windows 10/11** | `amd64` / `arm64` | `.msix`, `-portable.zip` | Native DXGI Duplication, `WDA_EXCLUDEFROMCAPTURE=0x11`, SendInput, WH_KEYBOARD_LL/WH_MOUSE_LL. |
           | **Linux (Preview)** | `amd64` / `arm64` | `-preview.tar.gz`, `.deb`, `.rpm` | Native MyGo GTK4/Vulkan UI, 3 offline sandboxes, Replay, SQLite/VFS, `SO_PEERCRED` IPC, and MCP stdio server. Native Linux PipeWire/X11 screen capture and input execution fail closed until M4. |
 
