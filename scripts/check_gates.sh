@@ -225,6 +225,8 @@ TARGETS=(
   "darwin/amd64"
   "windows/amd64"
   "windows/arm64"
+  "linux/amd64"
+  "linux/arm64"
 )
 
 EXPECTED_CMDS=(
@@ -347,7 +349,7 @@ for target in "${TARGETS[@]}"; do
     fi
   )
 done
-echo "PASS: All 4 targets passed isolation gates, AST read-only allowlist, and produced all 7 CGO_ENABLED=0 binaries."
+echo "PASS: All ${#TARGETS[@]} targets passed isolation gates, AST read-only allowlist, and produced all 7 CGO_ENABLED=0 binaries."
 
 echo "=== Gate 5a: Unit tests (CGO_ENABLED=0) ==="
 CGO_ENABLED=0 "$GO_BIN" test -count=1 ./...

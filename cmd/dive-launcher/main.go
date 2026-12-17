@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -47,7 +48,10 @@ func run() int {
 	acceptExec := fs.Bool("accept-execution-consent", false, "Explicit CLI opt-in to enable controlled execution plane (required for --mcp-stdio)")
 	mcpStdio := fs.Bool("mcp-stdio", false, "Provision a fresh RoleMCP session and serve official MCP over stdio (requires --accept-execution-consent)")
 	printMCPConfig := fs.Bool("print-mcp-config", false, "Print ready-to-paste Claude Desktop / Cursor / Codex MCP config JSON and exit")
-	doctorFlag := fs.Bool("doctor", false, "Run read-only offline diagnostics via sibling dive binary and exit")
+	doctorFlag := fs.Bool("doctor", false, "Run read-only offline diagnostics and exit")
+	jsonFlag := fs.Bool("json", false, "Emit machine-readable JSON output for --doctor, --bench, or --check-update")
+	benchFlag := fs.Bool("bench", false, "Run deterministic local latency and precision benchmark and exit")
+	checkUpdateFlag := fs.Bool("check-update", false, "Opt-in read-only GitHub Release check (<=3s, zero telemetry, no auto-download)")
 	evalFlag := fs.Bool("eval", false, "Run deterministic offline evaluation suite via sibling dive binary and exit")
 	versionFlag := fs.Bool("version", false, "Print Dive Makeup version and exit")
 	if err := fs.Parse(filterLaunchArgs(os.Args[1:])); err != nil {
@@ -59,6 +63,38 @@ func run() int {
 
 	if *versionFlag {
 		fmt.Printf("Dive Makeup %s\n", launcher.Version)
+		return 0
+	}
+
+	if *benchFlag {
+		rep := launcher.RunDeterministicBench()
+		if *jsonFlag {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		} else {
+			fmt.Printf("Dive Makeup %s bench: samples=%d dsl_p50=%.3fms dsl_p95=%.3fms canvas_err=%.3fpx stall=%.2f%%\n",
+				rep.Version, rep.SampleCount, rep.DSLParseP50Ms, rep.DSLParseP95Ms, rep.CanvasZeroDOMClickErrorPx, rep.SpeechDrawStallRatePct)
+		}
+		return 0
+	}
+
+	if *checkUpdateFlag {
+		res := launcher.CheckLatestReleaseOptIn(context.Background(), launcher.Version, true, "")
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(res)
+		return 0
+	}
+
+	if *doctorFlag && *jsonFlag {
+		rep := launcher.RunDoctorReport()
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rep)
+		if !rep.AllOK {
+			return 1
+		}
 		return 0
 	}
 

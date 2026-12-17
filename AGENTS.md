@@ -2,7 +2,7 @@
 
 ## 1. Toolchain & Build Policy
 - Go version: **Go 1.27.5** with `GOTOOLCHAIN=local`.
-- Release & cross-compile target: **`CGO_ENABLED=0`** across `darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`.
+- Release & cross-compile target: **`CGO_ENABLED=0`** across `darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`.
 - Concurrency verification: **`CGO_ENABLED=1 go test -race ./...`** must pass in CI.
 
 ## 2. Hard Dependency & Security Isolation Gates
