@@ -246,8 +246,8 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 func SettingsWindowOptions(state *SettingsState) mygo.WindowOptions {
 	return mygo.WindowOptions{
 		Title:         copyFor(state.Lang.Get()).SettingsTitle,
-		Width:         580,
-		Height:        700,
+		Width:         660,
+		Height:        600,
 		Hidden:        true,
 		DisableResize: false,
 		Content:       ui.View(func() { RenderSettings(state) }),
@@ -381,10 +381,8 @@ func RenderSettings(state *SettingsState) {
 
 			// Section 3: Audio & Hands-Free EchoGate
 			ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsAudioSec }).Style(settingsHeading)
-			ui.Row().Style(settingsRow).Children(func() {
-				ui.Dynamic(func() { ui.Switch(state.MicEnabled, copyFor(state.Lang.Get()).SettingsMicEnable) })
-				ui.Dynamic(func() { ui.Switch(state.HandsFree, copyFor(state.Lang.Get()).SettingsHandsFree) })
-			})
+			ui.Dynamic(func() { ui.Switch(state.MicEnabled, copyFor(state.Lang.Get()).SettingsMicEnable) })
+			ui.Dynamic(func() { ui.Switch(state.HandsFree, copyFor(state.Lang.Get()).SettingsHandsFree) })
 			ui.Row().Style(settingsRow).Children(func() {
 				ui.Text(func() string { return copyFor(state.Lang.Get()).SettingsOutputRoute }).Style(settingsLabel)
 				ui.Select(state.OutputRoute, []string{string(config.AudioRouteUnknown), string(config.AudioRouteSpeaker), string(config.AudioRouteHeadphones)})

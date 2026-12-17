@@ -33,6 +33,10 @@ if ! command -v "$GO" >/dev/null 2>&1; then
 fi
 
 export GOTOOLCHAIN=local
+if [[ "${GOFLAGS:-}" == *"qa_visible_for_blackbox"* ]]; then
+  echo "FAIL: qa_visible_for_blackbox build tag is forbidden in release packages" >&2
+  exit 1
+fi
 OUT_DIR="${OUT_DIR:-dist}"
 mkdir -p "$OUT_DIR"
 OUT_ABS="$(cd "$OUT_DIR" && pwd)"

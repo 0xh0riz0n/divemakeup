@@ -18,6 +18,12 @@ Thumbs.db
 # Local-only engineering notes, plans, and review archives (never committed)
 docs-local/
 
+# QA tool caches & Python bytecode
+__pycache__/
+*.pyc
+qa/midscene/node_modules/
+dist-visual/
+
 # Local secrets & runtime state
 .env
 .env.*

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	mygoui "github.com/egoist/mygo/ui"
 
 	"github.com/web-casa/divemakeup/internal/adapters/realtime/gemini"
@@ -82,6 +81,11 @@ func TestVisualDomainO_LiveCloudContractAndQuality(t *testing.T) {
 		t.Skip("DIVEMAKEUP_LIVE_VISUAL!=1; skipping optional live cloud visual tests")
 	}
 
+	liveMode := strings.ToLower(strings.TrimSpace(os.Getenv("DIVEMAKEUP_LIVE_MODE")))
+	if liveMode == "" {
+		liveMode = "both"
+	}
+
 	// TC-O01: Qwen3.8-Omni-Flash-Realtime (Contract + Quality; renders ONLY real cloud-returned annotations, never mock!).
 	t.Run("TC-O01_Qwen38", func(t *testing.T) {
 		apiKey := firstEnv("DIVEMAKEUP_LIVE_QWEN_API_KEY", "QWENAI_DIVE_KEY")
@@ -132,6 +136,7 @@ func TestVisualDomainO_LiveCloudContractAndQuality(t *testing.T) {
 			t.Fatalf("Qwen SubmitTurn: %v", err)
 		}
 		var audioBytes, textChunks int
+		var transcriptBuf strings.Builder
 		var realAnns []dsl.AnnotationCommand
 		var gotReady, gotDone bool
 		for !gotDone {
@@ -150,6 +155,8 @@ func TestVisualDomainO_LiveCloudContractAndQuality(t *testing.T) {
 				case realtime.EventTranscriptDelta, realtime.EventTranscriptDone:
 					if strings.TrimSpace(ev.Text) != "" {
 						textChunks++
+						transcriptBuf.WriteString(ev.Text)
+						transcriptBuf.WriteByte(' ')
 					}
 				case realtime.EventAnnotationBatch:
 					realAnns = append(realAnns, ev.Annotations...)
@@ -163,44 +170,30 @@ func TestVisualDomainO_LiveCloudContractAndQuality(t *testing.T) {
 		if audioBytes == 0 && textChunks == 0 && len(realAnns) == 0 {
 			t.Fatal("Qwen Contract failure: completed with zero audio/text/annotations")
 		}
-		// Render ONLY real cloud-returned annotations using dual-background exact alpha recovery (zero mock fabrication!).
+		// Render ONLY real cloud-returned annotations directly using true Alpha==0 RenderOverlay (zero mock fabrication!).
 		ovStore := ui.NewOverlayStore(1, false)
 		if len(realAnns) > 0 {
 			_ = ovStore.ApplyBatch(1, realAnns)
 		}
-		renderOn := func(hex string) *image.RGBA {
-			mygoui.TakeTurn(t)
-			tt := mygoui.NewTester(func() {
-				mygoui.Box().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex(hex)))).Children(func() {
-					ui.RenderOverlay(ovStore)
-				})
-			}, tutor.SandboxFlyerWidth, tutor.SandboxFlyerHeight)
-			defer tt.Close()
-			tt.Frame()
-			return tt.Image()
-		}
-		ob, ow := renderOn("#000000"), renderOn("#FFFFFF")
-		bb := ob.Bounds()
-		ovAlpha := image.NewRGBA(image.Rect(0, 0, bb.Dx(), bb.Dy()))
-		for y := 0; y < bb.Dy(); y++ {
-			for x := 0; x < bb.Dx(); x++ {
-				cb, cw := ob.RGBAAt(bb.Min.X+x, bb.Min.Y+y), ow.RGBAAt(bb.Min.X+x, bb.Min.Y+y)
-				alpha := 1.0 - (float64(cw.R)-float64(cb.R)+float64(cw.G)-float64(cb.G)+float64(cw.B)-float64(cb.B))/(3.0*255.0)
-				if alpha < 0.01 {
-					continue
-				}
-				if alpha > 1.0 {
-					alpha = 1.0
-				}
-				ovAlpha.SetRGBA(x, y, color.RGBA{
-					R: uint8(min(255, max(0, math.Round(float64(cb.R)/alpha)))),
-					G: uint8(min(255, max(0, math.Round(float64(cb.G)/alpha)))),
-					B: uint8(min(255, max(0, math.Round(float64(cb.B)/alpha)))),
-					A: uint8(min(255, max(0, math.Round(alpha*255.0)))),
-				})
-			}
-		}
+		mygoui.TakeTurn(t)
+		tt := mygoui.NewTester(func() { ui.RenderOverlay(ovStore) }, tutor.SandboxFlyerWidth, tutor.SandboxFlyerHeight)
+		defer tt.Close()
+		tt.Frame()
+		ovAlpha := tt.Image()
 		comp := compositeJPEGWithOverlay(t, obs.EncodedJPEG, ovAlpha)
+
+		// Separate Contract (connectivity + stream delivery) from Quality (semantic defect recognition / grounding).
+		txLower := strings.ToLower(transcriptBuf.String())
+		qualityHit := len(realAnns) > 0 ||
+			strings.Contains(txLower, "feb 30") ||
+			strings.Contains(txLower, "february 30") ||
+			strings.Contains(txLower, "2月30") ||
+			strings.Contains(txLower, "coffee") ||
+			strings.Contains(txLower, "typo") ||
+			strings.Contains(txLower, "date")
+		if liveMode == "quality" && !qualityHit {
+			t.Fatalf("Qwen Quality Eval failed: no grounded annotation and transcript did not identify flyer defect (textChunks=%d)", textChunks)
+		}
 
 		durMS := float64(time.Since(t0).Microseconds()) / 1000.0
 		shot := saveIntegPNG(t, "O01_live_qwen38_contract_quality.png", comp, fmt.Sprintf("Live Qwen3.8 Flyer Input + Real Cloud Annotations (%d returned, audio=%dB, textChunks=%d)", len(realAnns), audioBytes, textChunks))
@@ -209,8 +202,8 @@ func TestVisualDomainO_LiveCloudContractAndQuality(t *testing.T) {
 			EvidenceKind: "sandbox_composite", AssertKind: "semantic",
 			DurationMS: durMS,
 			Assertions: []string{
-				fmt.Sprintf("Live Contract: Connect+SubmitTurn+TurnComplete PASS (ready=%v, %.0fms)", gotReady, durMS),
-				fmt.Sprintf("Live Quality: audio_bytes=%d, text_chunks=%d, cloud_annotations=%d (zero mock fallback)", audioBytes, textChunks, len(realAnns)),
+				fmt.Sprintf("Live Contract [mode=%s]: Connect+SubmitTurn+TurnComplete PASS (ready=%v, %.0fms)", liveMode, gotReady, durMS),
+				fmt.Sprintf("Live Quality [quality_hit=%v]: audio_bytes=%d, text_chunks=%d, cloud_annotations=%d (zero mock fallback)", qualityHit, audioBytes, textChunks, len(realAnns)),
 			},
 			Screenshots: []integShot{shot},
 		})

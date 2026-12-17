@@ -21,7 +21,15 @@ fi
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "=== Gate 0: Toolchain, pinned MyGo version, replace hygiene, and gofmt ==="
+echo "=== Gate 0: Toolchain, pinned MyGo version, replace hygiene, QA build-tag guard, and gofmt ==="
+if [[ "${GOFLAGS:-}" == *"qa_visible_for_blackbox"* ]]; then
+  echo "FAIL [Gate0]: qa_visible_for_blackbox build tag is forbidden in GOFLAGS" >&2
+  exit 1
+fi
+if grep -rnE -- '-tags[= ]+.*qa_visible_for_blackbox' Makefile .github/workflows/release.yml scripts/package_* 2>/dev/null; then
+  echo "FAIL [Gate0]: qa_visible_for_blackbox build tag MUST NEVER appear in Makefile, release.yml, or packaging scripts" >&2
+  exit 1
+fi
 actual_go="$("$GO_BIN" env GOVERSION)"
 if [[ "$actual_go" != "go1.27.5" ]]; then
   echo "FAIL: expected Go version go1.27.5, got $actual_go" >&2
@@ -259,6 +267,11 @@ for target in "${TARGETS[@]}"; do
       exit 1
     fi
     check_forbidden_deps "Gate3:${target}" '^(github\.com/web-casa/divemakeup/internal/(dsl|ui|uiclient|launcher|broker|ports|privacy|platform|executor|store|mcpserver)|modernc\.org/sqlite)($|/)' ./cmd/dive-approval
+    ui_go_files="$("$GO_BIN" list -f '{{range .GoFiles}}{{.}}{{"\n"}}{{end}}' ./internal/ui)"
+    if grep -qx "content_protection_qa.go" <<<"$ui_go_files"; then
+      echo "FAIL [Gate3-QATag:${target}]: content_protection_qa.go leaked into default build of ./internal/ui" >&2
+      exit 1
+    fi
 
     out_dir="${BUILD_DIR}/${GOOS}-${GOARCH}"
     mkdir -p "$out_dir"

@@ -57,6 +57,21 @@ VERSION=0.2.0 ARCH=amd64 ./scripts/package_linux.sh
 | `cmd/dive-runtime` | Realtime & Classic (OpenAI/Anthropic-compat) proposer over authenticated IPC | Zero-MyGo (Gate 1), Zero Broker/Executor/Store (Gate 2e) |
 | `cmd/dive-mcp` | Official Go MCP SDK stdio server for external coding agents | Zero-MyGo (Gate 1), Zero Broker/Executor/Store (Gate 2e), stdout JSON-RPC only |
 
+## QA, Fuzzing & Real-OS E2E
+
+```bash
+# Run Go native fuzzing across 6 core packages (dsl, ipc, domain, privacy, realtime/{qwen,gemini}, store)
+make fuzz FUZZ_TIME=10s
+
+# Run micro-benchmarks for DSL parsing, HMAC IPC framing, coordinate transforms, and 1080p self-pollution scans
+make bench
+
+# Run offline visual test suite with fail-closed anti-omission manifest check (78/78 expected cases)
+make visual-offline
+```
+
+For real-OS desktop E2E (`pywinauto` UIA + click-through + broker force-kill recovery on Windows 11, `CGWindow`/`AXUIElement` + privacy adversarial checks on macOS, and independent `@midscene/computer` black-box AI UX exploration), see [`qa/README.md`](qa/README.md).
+
 ## Compliance & Design Records
 
 - [ADR-0002: M1 Read-Only Boundaries](docs/adr/0002-m1-readonly-boundaries.md)

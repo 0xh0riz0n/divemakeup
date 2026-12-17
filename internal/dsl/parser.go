@@ -234,40 +234,29 @@ func (p *StreamingCommandParser) parseLine(raw string, lineNum int) (Command, bo
 			Annotation: &AnnotationCommand{Op: AnnotClear},
 		}, true, nil
 
-	case AnnotCircle:
-		ann, err := parseCircle(rest)
+	case AnnotCircle, AnnotRect, AnnotArc, AnnotLine, AnnotPolyline, AnnotLabel, AnnotPlatter:
+		var ann *AnnotationCommand
+		var err error
+		switch AnnotationOp(op) {
+		case AnnotCircle:
+			ann, err = parseCircle(rest)
+		case AnnotRect:
+			ann, err = parseRect(rest)
+		case AnnotArc:
+			ann, err = parseArc(rest)
+		case AnnotLine, AnnotPolyline:
+			ann, err = parsePath(AnnotationOp(op), rest)
+		case AnnotLabel, AnnotPlatter:
+			ann, err = parseLabel(AnnotationOp(op), rest)
+		}
 		if err != nil {
 			return Command{}, false, fmt.Errorf("dsl line %d: %w", lineNum, err)
 		}
-		return Command{Raw: line, LineNumber: lineNum, Kind: KindAnnotation, Annotation: ann}, true, nil
-
-	case AnnotRect:
-		ann, err := parseRect(rest)
+		validated, err := ValidateAnnotation(*ann)
 		if err != nil {
 			return Command{}, false, fmt.Errorf("dsl line %d: %w", lineNum, err)
 		}
-		return Command{Raw: line, LineNumber: lineNum, Kind: KindAnnotation, Annotation: ann}, true, nil
-
-	case AnnotArc:
-		ann, err := parseArc(rest)
-		if err != nil {
-			return Command{}, false, fmt.Errorf("dsl line %d: %w", lineNum, err)
-		}
-		return Command{Raw: line, LineNumber: lineNum, Kind: KindAnnotation, Annotation: ann}, true, nil
-
-	case AnnotLine, AnnotPolyline:
-		ann, err := parsePath(AnnotationOp(op), rest)
-		if err != nil {
-			return Command{}, false, fmt.Errorf("dsl line %d: %w", lineNum, err)
-		}
-		return Command{Raw: line, LineNumber: lineNum, Kind: KindAnnotation, Annotation: ann}, true, nil
-
-	case AnnotLabel, AnnotPlatter:
-		ann, err := parseLabel(AnnotationOp(op), rest)
-		if err != nil {
-			return Command{}, false, fmt.Errorf("dsl line %d: %w", lineNum, err)
-		}
-		return Command{Raw: line, LineNumber: lineNum, Kind: KindAnnotation, Annotation: ann}, true, nil
+		return Command{Raw: line, LineNumber: lineNum, Kind: KindAnnotation, Annotation: &validated}, true, nil
 	}
 
 	// Controlled execution commands: explicit allowlist on ModeControlledExecution.

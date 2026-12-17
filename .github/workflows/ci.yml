@@ -36,6 +36,19 @@ jobs:
           export GO_BIN
           ./scripts/check_gates.sh
 
+      - name: Run Go native Fuzz smoke & Benchmarks across 6 core packages
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          go test -run=^$ -fuzz=FuzzStreamingCommandParser -fuzztime=3s ./internal/dsl
+          go test -run=^$ -fuzz=FuzzProtocolAndAuth -fuzztime=3s ./internal/ipc
+          go test -run=^$ -fuzz=FuzzCoordinateRotationAndRect -fuzztime=3s ./internal/domain
+          go test -run=^$ -fuzz=FuzzSensitiveClassifierAndSelfPollution -fuzztime=3s ./internal/privacy
+          go test -run=^$ -fuzz=FuzzQwenServerEventDecode -fuzztime=3s ./internal/adapters/realtime/qwen
+          go test -run=^$ -fuzz=FuzzGeminiBidiDecode -fuzztime=3s ./internal/adapters/realtime/gemini
+          go test -run=^$ -fuzz=FuzzVFSPathAndPatch -fuzztime=3s ./internal/store
+          go test -run=^$ -bench=. -benchmem -benchtime=100ms ./internal/dsl ./internal/ipc ./internal/domain ./internal/privacy
+
       - name: Cross-package Windows portable ZIP smoke check
         run: |
           GO_BIN="$(command -v go)"
@@ -44,10 +57,26 @@ jobs:
           test -f dist-ci/DiveMakeup-0.2.0-ci-windows-amd64-portable.zip
           test -f dist-ci/SHA256SUMS-windows-amd64.txt
 
-      - name: Install rpmbuild for Linux package verification
+      - name: Install rpmbuild and Pillow for packaging & visual report
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm
+          sudo apt-get install -y --no-install-recommends rpm python3-pil
+
+      - name: Run offline visual test suite & anti-omission report
+        run: |
+          GO_BIN="$(command -v go)"
+          export GO_BIN
+          SKIP_GATES_IN_VISUAL=1 RUN_ID="ci-offline" OUT_DIR="dist-visual/ci-offline" \
+            ./scripts/run_full_visual_tests.sh --mode offline
+
+      - name: Upload visual test report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: divemakeup-visual-report
+          path: dist-visual/ci-offline
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Package Linux Preview (.tar.gz, .deb, .rpm) and verify CLI
         run: |

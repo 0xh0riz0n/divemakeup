@@ -814,7 +814,7 @@ func (a *DesktopApp) Run() error {
 			liveOpts.Position = &mygo.Point{X: x, Y: y}
 		}
 		liveWin := mygo.NewWindow(liveOpts)
-		liveWin.SetContentProtection(true)
+		applyWindowContentProtection(liveWin)
 		liveWin.SetVisibleOnAllWorkspaces(true)
 		liveWin.OnBlur(func() {
 			a.Dispatcher.Post(WindowRoleLiveBar, func() { a.LiveBar.AbortListening() })
@@ -825,7 +825,7 @@ func (a *DesktopApp) Run() error {
 
 		// 2. QuickInput window with explicit SetContentProtection(true).
 		inputWin := mygo.NewWindow(QuickInputWindowOptions(a.QuickInput))
-		inputWin.SetContentProtection(true)
+		applyWindowContentProtection(inputWin)
 		inputWin.OnClose(func(e *mygo.CloseEvent) {
 			if quitting.Load() {
 				return
@@ -835,8 +835,34 @@ func (a *DesktopApp) Run() error {
 		})
 
 		// 3. Settings window (Password(true) key inputs + explicit SetContentProtection(true) + draft clear on close; Pi P1-5, P2-5).
-		settingsWin := mygo.NewWindow(SettingsWindowOptions(a.Settings))
-		settingsWin.SetContentProtection(true)
+		// Anchor cleanly below the always-on-top LiveBar on compact laptop displays (e.g. 1280x800) so LiveBar never overlaps Settings.
+		settingsOpts := SettingsWindowOptions(a.Settings)
+		if initDisplays := mygo.Screen.Displays(); len(initDisplays) > 0 {
+			prim := initDisplays[0]
+			for _, d := range initDisplays {
+				if d.Primary {
+					prim = d
+					break
+				}
+			}
+			wa := selectOverlayBounds(prim)
+			topClearance := wa.Y + 132
+			availH := (wa.Y + wa.Height) - topClearance - 16
+			if availH >= 420 && settingsOpts.Height > availH {
+				settingsOpts.Height = availH
+			}
+			sx := wa.X + (wa.Width-settingsOpts.Width)/2
+			if sx < wa.X+12 {
+				sx = wa.X + 12
+			}
+			sy := wa.Y + (wa.Height-settingsOpts.Height)/2
+			if sy < topClearance {
+				sy = topClearance
+			}
+			settingsOpts.Position = &mygo.Point{X: sx, Y: sy}
+		}
+		settingsWin := mygo.NewWindow(settingsOpts)
+		applyWindowContentProtection(settingsWin)
 		settingsWin.OnClose(func(e *mygo.CloseEvent) {
 			a.Settings.ClearDraft()
 			if quitting.Load() {
@@ -847,8 +873,30 @@ func (a *DesktopApp) Run() error {
 		})
 
 		// 4. Onboarding wizard window with explicit SetContentProtection(true) (Pi P1-5).
-		onbWin := mygo.NewWindow(OnboardingWindowOptions(a.Onboarding))
-		onbWin.SetContentProtection(true)
+		// Anchor cleanly below LiveBar on compact displays (1280x800) so LiveBar never covers the title bar.
+		onbOpts := OnboardingWindowOptions(a.Onboarding)
+		if initDisplays := mygo.Screen.Displays(); len(initDisplays) > 0 {
+			prim := initDisplays[0]
+			for _, d := range initDisplays {
+				if d.Primary {
+					prim = d
+					break
+				}
+			}
+			wa := selectOverlayBounds(prim)
+			topClearance := wa.Y + 138
+			ox := wa.X + (wa.Width-onbOpts.Width)/2
+			if ox < wa.X+12 {
+				ox = wa.X + 12
+			}
+			oy := wa.Y + (wa.Height-onbOpts.Height)/2
+			if oy < topClearance {
+				oy = topClearance
+			}
+			onbOpts.Position = &mygo.Point{X: ox, Y: oy}
+		}
+		onbWin := mygo.NewWindow(onbOpts)
+		applyWindowContentProtection(onbWin)
 		onbWin.OnClose(func(e *mygo.CloseEvent) {
 			if quitting.Load() {
 				return
@@ -888,7 +936,7 @@ func (a *DesktopApp) Run() error {
 		}
 		bindOverlayWindow := func(did string, bounds mygo.Rectangle, st *OverlayStore) *mygo.Window {
 			w := mygo.NewWindow(OverlayWindowOptions(did, bounds, st))
-			w.SetContentProtection(true)
+			applyWindowContentProtection(w)
 			w.SetVisibleOnAllWorkspaces(true)
 			w.SetIgnoreMouseEvents(true)
 			overlayWins[did] = w
@@ -917,7 +965,7 @@ func (a *DesktopApp) Run() error {
 						return
 					}
 					if curWant {
-						w.SetContentProtection(true)
+						applyWindowContentProtection(w)
 						w.SetVisibleOnAllWorkspaces(true)
 						w.SetIgnoreMouseEvents(true)
 						w.Show()

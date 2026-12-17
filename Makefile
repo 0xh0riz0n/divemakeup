@@ -1,7 +1,7 @@
 GO ?= $(shell if [ -x "$$HOME/.local/go1.27.5/bin/go" ]; then echo "$$HOME/.local/go1.27.5/bin/go"; else command -v go 2>/dev/null || echo go; fi)
 VERSION ?= 0.2.0
 
-.PHONY: gates test race vet build-all icons package-macos package-windows package-linux tidy fmt
+.PHONY: gates test race vet fuzz bench visual-offline build-all icons package-macos package-windows package-linux tidy fmt
 
 tidy:
 	GOTOOLCHAIN=local $(GO) mod tidy
@@ -20,6 +20,22 @@ race:
 
 vet:
 	GOTOOLCHAIN=local $(GO) vet ./...
+
+FUZZ_TIME ?= 5s
+fuzz:
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -fuzz=FuzzStreamingCommandParser -fuzztime=$(FUZZ_TIME) ./internal/dsl
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -fuzz=FuzzProtocolAndAuth -fuzztime=$(FUZZ_TIME) ./internal/ipc
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -fuzz=FuzzCoordinateRotationAndRect -fuzztime=$(FUZZ_TIME) ./internal/domain
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -fuzz=FuzzSensitiveClassifierAndSelfPollution -fuzztime=$(FUZZ_TIME) ./internal/privacy
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -fuzz=FuzzQwenServerEventDecode -fuzztime=$(FUZZ_TIME) ./internal/adapters/realtime/qwen
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -fuzz=FuzzGeminiBidiDecode -fuzztime=$(FUZZ_TIME) ./internal/adapters/realtime/gemini
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -fuzz=FuzzVFSPathAndPatch -fuzztime=$(FUZZ_TIME) ./internal/store
+
+bench:
+	GOTOOLCHAIN=local TMPDIR=/tmp $(GO) test -run=^$$ -bench=. -benchmem -benchtime=200ms ./internal/dsl ./internal/ipc ./internal/domain ./internal/privacy
+
+visual-offline:
+	./scripts/run_full_visual_tests.sh --mode offline
 
 icons:
 	GOTOOLCHAIN=local $(GO) run ./scripts/gen_icons.go

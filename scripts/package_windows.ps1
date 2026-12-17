@@ -28,6 +28,9 @@ foreach ($p in $Parts) {
 $MsixVersion = "$($Parts[0]).$($Parts[1]).$($Parts[2]).0"
 
 $env:GOTOOLCHAIN = "local"
+if ($env:GOFLAGS -and $env:GOFLAGS.Contains("qa_visible_for_blackbox")) {
+    throw "FAIL: qa_visible_for_blackbox build tag is forbidden in release packages"
+}
 $MsixArch = if ($Arch -eq "arm64") { "arm64" } else { "x64" }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null

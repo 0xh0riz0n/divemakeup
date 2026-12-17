@@ -205,7 +205,7 @@ func ReplayWindowOptions(state *ReplayUIState) mygo.WindowOptions {
 // as defense-in-depth alongside capture-side exclusion verification in EnforceCaptureExclusion.
 func NewReplayWindow(state *ReplayUIState) *mygo.Window {
 	win := mygo.NewWindow(ReplayWindowOptions(state))
-	win.SetContentProtection(true)
+	applyWindowContentProtection(win)
 	return win
 }
 

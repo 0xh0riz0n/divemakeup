@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "description": "Authoritative expected visual test case manifest preventing silent skips or omitted case JSONs from passing report generation.",
+  "profiles": {
+    "offline": [
+      "TC-A01", "TC-A02", "TC-A03", "TC-A04", "TC-A05", "TC-A06", "TC-A07", "TC-A08", "TC-A09",
+      "TC-B01", "TC-B02", "TC-B03", "TC-B04", "TC-B05", "TC-B06", "TC-B07", "TC-B08", "TC-B09", "TC-B10", "TC-B11",
+      "TC-C01", "TC-C02", "TC-C03", "TC-C04",
+      "TC-D01", "TC-D02", "TC-D03", "TC-D04", "TC-D05", "TC-D06", "TC-D07", "TC-D08",
+      "TC-E01", "TC-E02", "TC-E03", "TC-E04", "TC-E05", "TC-E06", "TC-E07", "TC-E08",
+      "TC-F01", "TC-F02", "TC-F03", "TC-F04", "TC-F05",
+      "TC-G01", "TC-G02", "TC-G03", "TC-G04", "TC-G05",
+      "TC-H01", "TC-H02", "TC-H03", "TC-H04", "TC-H05", "TC-H06", "TC-H07",
+      "TC-I01", "TC-I02", "TC-I03", "TC-I04",
+      "TC-K01", "TC-K02", "TC-K03",
+      "TC-L01", "TC-L02", "TC-L03", "TC-L04",
+      "TC-M01", "TC-M02", "TC-M03", "TC-M04",
+      "TC-N01", "TC-N02", "TC-N03", "TC-N04",
+      "TC-O06", "TC-O07"
+    ],
+    "live_cloud": [
+      "TC-O01", "TC-O02", "TC-O03"
+    ],
+    "real_os": [
+      "TC-O04", "TC-O05"
+    ],
+    "phase2_e2e": [
+      "TC-P01", "TC-P02", "TC-P03"
+    ]
+  }
+}

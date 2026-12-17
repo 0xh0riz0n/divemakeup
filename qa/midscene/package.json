@@ -1,0 +1,13 @@
+{
+  "name": "divemakeup-midscene-qa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent Midscene.js (@midscene/computer) black-box AI desktop exploration & 6-axis UX evaluation harness for Dive Makeup.",
+  "scripts": {
+    "explore": "node explore_divemakeup.mjs"
+  },
+  "dependencies": {
+    "@midscene/computer": "^1.1.0"
+  }
+}

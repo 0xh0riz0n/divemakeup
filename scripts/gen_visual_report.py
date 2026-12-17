@@ -338,6 +338,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--run-id", default="")
+    ap.add_argument("--expected-manifest", default="tests/visual_expected_cases.json")
+    ap.add_argument(
+        "--profile",
+        default="offline",
+        help="Expected case profile(s) from manifest: none, offline, offline+live, full, or comma-separated profile names",
+    )
     ap.add_argument("--secret-env-names", default="QWENAI_DIVE_KEY,google_api_key1,cf_api_key1,opencode_key,DIVEMAKEUP_LIVE_QWEN_API_KEY,DIVEMAKEUP_LIVE_GEMINI_API_KEY,DIVEMAKEUP_LIVE_CF_API_KEY,DIVEMAKEUP_LIVE_OPENCODE_KEY")
     args = ap.parse_args()
 
@@ -438,6 +444,61 @@ def main() -> int:
     o07_case["screenshots"] = [o07_shot]
     cases.append(o07_case)
 
+    # Anti-omission gate: verify EVERY expected case for the selected profile actually produced a PASS record!
+    expected_ids: list[str] = []
+    manifest_path = Path(args.expected_manifest)
+    if args.profile and args.profile.lower() != "none" and manifest_path.is_file():
+        mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+        profs = mdata.get("profiles", {})
+        if args.profile == "offline":
+            want_keys = ["offline"]
+        elif args.profile == "offline+live":
+            want_keys = ["offline", "live_cloud"]
+        elif args.profile == "full":
+            want_keys = ["offline", "live_cloud", "real_os"]
+        elif args.profile == "full+phase2":
+            want_keys = ["offline", "live_cloud", "real_os", "phase2_e2e"]
+        else:
+            want_keys = [k.strip() for k in args.profile.split(",") if k.strip()]
+        seen_exp: set[str] = set()
+        for k in want_keys:
+            if k not in profs:
+                raise SystemExit(f"Unknown expected-manifest profile '{k}' in {manifest_path}")
+            for cid in profs[k]:
+                if cid not in seen_exp:
+                    seen_exp.add(cid)
+                    expected_ids.append(cid)
+
+    present_map = {str(c.get("case_id", "")): c for c in cases}
+    missing_ids = [cid for cid in expected_ids if cid not in present_map]
+    for cid in missing_ids:
+        dom = cid[3:4] if cid.startswith("TC-") and len(cid) >= 4 else "Z"
+        cases.append(
+            {
+                "case_id": cid,
+                "domain": dom,
+                "title": f"MISSING EXPECTED CASE {cid} (anti-omission gate)",
+                "status": "FAIL",
+                "platform": "anti-omission-gate",
+                "evidence_kind": "diagnostic_card",
+                "assert_kind": "semantic",
+                "duration_ms": 0.0,
+                "assertions": [f"Expected case {cid} did not produce a case JSON under {cases_dir}"],
+                "screenshots": [],
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+    cases.sort(key=sort_key)
+
+    expected_check = {
+        "profile": args.profile,
+        "manifest": str(manifest_path) if expected_ids else "",
+        "expected_count": len(expected_ids),
+        "present_count": len(expected_ids) - len(missing_ids),
+        "missing_ids": missing_ids,
+        "passed": len(missing_ids) == 0,
+    }
+
     by_ev = Counter(str(c.get("evidence_kind", "unknown")) for c in cases)
     by_status = Counter(str(c.get("status", "UNKNOWN")).upper() for c in cases)
     total_shots = sum(len(c.get("screenshots", [])) for c in cases)
@@ -452,6 +513,7 @@ def main() -> int:
         "skipped_cases": by_status["SKIP"] + by_status["NOT_RUN"] + by_status["BLOCKED"],
         "total_screenshots": total_shots,
         "by_evidence_kind": dict(by_ev),
+        "expected_manifest_check": expected_check,
     }
 
     html_doc = generate_html(run_dir, cases, summary, sec_scan)
@@ -487,11 +549,13 @@ def main() -> int:
     (run_dir / "REPORT.md").write_text(md_doc, encoding="utf-8")
     (run_dir / "index.html").write_text(html_doc, encoding="utf-8")
 
+    all_ok = sec_scan["passed"] and summary["failed_cases"] == 0 and expected_check["passed"]
     print(
-        f"VISUAL_REPORT_OK: cases={summary['passed_cases']}/{summary['total_cases']} "
-        f"pngs={total_shots} security_passed={sec_scan['passed']} out={run_dir}"
+        f"VISUAL_REPORT_{'OK' if all_ok else 'FAIL'}: cases={summary['passed_cases']}/{summary['total_cases']} "
+        f"pngs={total_shots} security_passed={sec_scan['passed']} "
+        f"manifest_passed={expected_check['passed']} missing={len(missing_ids)} out={run_dir}"
     )
-    return 0 if sec_scan["passed"] and summary["failed_cases"] == 0 else 1
+    return 0 if all_ok else 1
 
 
 if __name__ == "__main__":

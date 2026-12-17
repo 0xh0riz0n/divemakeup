@@ -552,4 +552,12 @@ func TestTransparentWindowsEmitTrueZeroAlphaAndIdleOverlayHidden(t *testing.T) {
 	if c := lbImg.RGBAAt(200, 23); c.A < 180 {
 		t.Fatalf("LiveBar capsule interior (200,23) should be visible dark pill, got %+v", c)
 	}
+
+	// 5. Fresh DesktopApp startup (default ProviderMock pre-starting offline sandbox) MUST NOT
+	// force OS Overlay windows visible until annotations or live desktop sharing are active.
+	freshApp := NewDesktopApp(LangZH, false, nil)
+	defer freshApp.Close()
+	if freshApp.Overlay != nil && freshApp.Overlay.ShouldShow() {
+		t.Fatal("fresh DesktopApp idle startup must keep Overlay ShouldShow()==false so no full-screen overlay window shows over user apps")
+	}
 }

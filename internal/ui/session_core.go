@@ -764,7 +764,10 @@ func (c *SessionCore) StartSandboxSession(ctx context.Context, sandboxID string)
 	c.opMu.Unlock()
 
 	c.clearIssue()
-	c.overlays.SetSharingActive(pol.ScreenSharingAllowed())
+	// Offline sandbox runs against synthetic fixture frames, NOT live OS desktop screen sharing.
+	// Keep sharingActive=false so idle full-screen Overlay windows stay Hidden until actual
+	// sandbox annotations arrive or the user explicitly starts a live desktop sharing session.
+	c.overlays.SetSharingActive(false)
 	c.notifyPhase(control.SessionPhaseActive, ep)
 	return nil
 }
