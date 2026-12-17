@@ -18,6 +18,7 @@ import (
 
 	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
+	"github.com/web-casa/divemakeup/internal/decision"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/dsl"
 	"github.com/web-casa/divemakeup/internal/engine/realtime"
@@ -25,6 +26,7 @@ import (
 
 const (
 	defaultCancelTimeout      = 2 * time.Second
+	defaultDecisionTimeout    = 1500 * time.Millisecond
 	defaultMicSampleRateHz    = 16000
 	defaultAudioBytesPerSec   = defaultMicSampleRateHz * 2 // 16 kHz mono PCM16LE
 	callbackQueueSize         = 128
@@ -68,6 +70,9 @@ var (
 	// ErrMicNotAllowed reports audio attached while frozen policy forbids microphone input.
 	ErrMicNotAllowed = errors.New("tutor: microphone input is disabled by frozen session policy")
 
+	// ErrAudioInputNotSupported reports audio frames submitted to a provider that declares SupportsAudioInput=false (Astra R07).
+	ErrAudioInputNotSupported = errors.New("tutor: provider does not support audio input; use text input")
+
 	// ErrSelfPollutedObservation reports an observation flagged as containing own overlay pixels.
 	ErrSelfPollutedObservation = errors.New("tutor: self-polluted observation blocked")
 
@@ -108,6 +113,12 @@ type AudioFrame struct {
 // capture-exclusion verification before physical screen uploads while remaining decoupled.
 type ExclusionHealthGate interface {
 	CanUpload() bool
+}
+
+// DecisionGate abstracts L0/L1 tiered decision routing (e.g. *decision.Router) so TutorEngine
+// executes configured screen-state / risk checks on live observations while remaining pure-Go (Astra R04).
+type DecisionGate interface {
+	Decide(ctx context.Context, obs *domain.ObservationSnapshot, questions []decision.Question) (map[string]decision.Answer, error)
 }
 
 // OverlayGeometry describes one active display's MyGo Overlay window in local DIP space.
@@ -183,6 +194,7 @@ type Options struct {
 	Audio           AudioSink
 	Revisions       RevisionSource
 	ExclusionHealth ExclusionHealthGate
+	Decider         DecisionGate
 	Callbacks       Callbacks
 	MaxSentFrames   int
 	CancelTimeout   time.Duration
@@ -204,6 +216,8 @@ type EngineMetrics struct {
 	AnnotationsDegraded uint64
 	StaleEventsDropped  uint64
 	AudioChunksPushed   uint64
+	DecisionCalls       uint64
+	DecisionWarnings    uint64
 }
 
 type lifecycleState uint8
@@ -262,6 +276,7 @@ type TutorEngine struct {
 	audio              AudioSink
 	revisions          RevisionSource
 	exclusionHealth    ExclusionHealthGate
+	decider            DecisionGate
 	callbacks          Callbacks
 	cancelTimeout      time.Duration
 	nowFn              func() time.Time
@@ -295,6 +310,8 @@ type TutorEngine struct {
 	annotationsDegraded atomic.Uint64
 	staleEventsDropped  atomic.Uint64
 	audioChunksPushed   atomic.Uint64
+	decisionCalls       atomic.Uint64
+	decisionWarnings    atomic.Uint64
 }
 
 // NewTutorEngine validates dependencies, frozen policy/provider agreement, and constructs a ready-to-start TutorEngine.
@@ -361,6 +378,7 @@ func NewTutorEngine(opts Options) (*TutorEngine, error) {
 		audio:               opts.Audio,
 		revisions:           revisions,
 		exclusionHealth:     opts.ExclusionHealth,
+		decider:             opts.Decider,
 		callbacks:           opts.Callbacks,
 		cancelTimeout:       cancelTimeout,
 		nowFn:               nowFn,
@@ -475,6 +493,8 @@ func (e *TutorEngine) Metrics() EngineMetrics {
 		AnnotationsDegraded: e.annotationsDegraded.Load(),
 		StaleEventsDropped:  e.staleEventsDropped.Load(),
 		AudioChunksPushed:   e.audioChunksPushed.Load(),
+		DecisionCalls:       e.decisionCalls.Load(),
+		DecisionWarnings:    e.decisionWarnings.Load(),
 	}
 }
 
@@ -602,6 +622,9 @@ func (e *TutorEngine) SubmitTurn(ctx context.Context, req TurnRequest) (string, 
 	var audioChunks [][]byte
 	var audioBytes int64
 	if len(req.AudioFrames) > 0 {
+		if !e.provider.Capabilities().SupportsAudioInput {
+			return "", ErrAudioInputNotSupported
+		}
 		if !e.policy.MicAllowed() {
 			return "", ErrMicNotAllowed
 		}
@@ -633,12 +656,19 @@ func (e *TutorEngine) SubmitTurn(ctx context.Context, req TurnRequest) (string, 
 	}
 
 	// Atomically reserve worst-case turn budget BEFORE dispatch (Codex P1-13 & Step 5 P0-03).
+	// Include bounded L1 Decision exposure when a production DecisionGate will execute on this turn (Astra P1-1).
 	var estIn, estOut int64
 	var estCost float64
 	if estimator, ok := e.provider.(turnCostEstimator); ok {
 		estIn, estOut, estCost = estimator.EstimateTurnExposure(trimmedText, audioBytes, snapCopy != nil)
 	} else {
 		estIn, estOut, estCost = estimateTurnReservation(trimmedText, audioBytes, snapCopy != nil, e.policy.Provider())
+	}
+	willRunDecision := e.decider != nil && snapCopy != nil && req.ObservationSource == SourcePhysicalCapture
+	if willRunDecision {
+		estIn += 256
+		estOut += 64
+		estCost += 0.0005
 	}
 	res, err := e.budget.Reserve(estIn, estOut, estCost)
 	if err != nil {
@@ -705,6 +735,53 @@ func (e *TutorEngine) SubmitTurn(ctx context.Context, req TurnRequest) (string, 
 
 	// Tie caller submission context ONLY for the duration of the SubmitTurn call itself.
 	stopCallerCancel := context.AfterFunc(ctx, turnCancel)
+
+	// Production L0/L1 Decision hook (Astra R04 / P1-1): executes strictly AFTER atomic turn admission,
+	// budget reservation, and revocable turnCtx registration so Stop/Interrupt/Close immediately cancels
+	// in-flight L1 requests and concurrent callers cannot bypass turn admission.
+	if willRunDecision {
+		decCtx, decCancel := context.WithTimeout(turnCtx, defaultDecisionTimeout)
+		answers, decErr := e.decider.Decide(decCtx, snapCopy, []decision.Question{
+			{
+				Name: "screen_state",
+				Kind: decision.KindChoice,
+				Choices: []decision.ChoiceOption{
+					{Value: "ready"},
+					{Value: "loading"},
+					{Value: "sensitive"},
+					{Value: "off_task"},
+				},
+				Instructions: "Classify whether the observed screen is ready for read-only visual tutoring, still loading, sensitive, or off-task.",
+			},
+		})
+		decCancel()
+		e.decisionCalls.Add(1)
+
+		e.mu.Lock()
+		revokedDuringDec := turnCtx.Err() != nil || e.stopGen != curStopGen || !e.epochs.IsValid(curEpoch) || e.stop.Phase() != control.SessionPhaseActive
+		e.mu.Unlock()
+		if revokedDuringDec {
+			stopCallerCancel()
+			if snapCopy != nil {
+				e.frames.RollbackPending(snapCopy.ObservationID)
+			}
+			e.abortTurnAndReleaseReservation(turnID)
+			return "", ErrStaleTurnEpoch
+		}
+		if decErr == nil {
+			if ans, ok := answers["screen_state"]; ok && ans.Choice != nil {
+				if strings.EqualFold(strings.TrimSpace(*ans.Choice), "sensitive") {
+					e.decisionWarnings.Add(1)
+					if e.callbacks.OnWarning != nil {
+						e.enqueueCallback(func() {
+							e.callbacks.OnWarning("decision_sensitive_hint", "L1 decision model flagged potential sensitive content on screen")
+						})
+					}
+				}
+			}
+		}
+	}
+
 	in := realtime.TurnInput{
 		SessionID:   e.policy.SessionID(),
 		Epoch:       curEpoch,

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,5 +222,117 @@ func TestCustomEndpointSecurityGuards(t *testing.T) {
 	// Remote HTTPS without API key MUST fail closed with ErrSecretNotFound.
 	if _, err := ProbeConnection(context.Background(), config.CustomProtocolOpenAI, "https://api.example.com/v1", "m1", nil); !errors.Is(err, config.ErrSecretNotFound) {
 		t.Fatalf("expected ErrSecretNotFound for remote https without key, got %v", err)
+	}
+}
+
+// TestCustomTurnTimeoutEmitsTerminalErrorAndRejectsAudioInput verifies Astra R03 & R07:
+//  1. Capabilities().SupportsAudioInput is false and audio-only turns fail closed with ErrAudioInputNotSupported.
+//  2. When a custom HTTP server hangs past TurnTimeout on a valid epoch, Custom emits a terminal
+//     EventError (ReasonCode="turn_timeout") so TutorEngine clears activeTurnID and subsequent turns work.
+func TestCustomTurnTimeoutEmitsTerminalErrorAndRejectsAudioInput(t *testing.T) {
+	var reqNum atomic.Int32
+	releaseHang := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reqNum.Add(1) == 1 {
+			select {
+			case <-releaseHang:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Recovered cleanly."}}]}`))
+	}))
+	defer srv.Close()
+	defer close(releaseHang) // LIFO: unblock hanging handler BEFORE srv.Close() drains active conns.
+
+	cfg := config.DefaultConfig()
+	cfg.Provider.Active = config.ProviderCustom
+	cfg.Provider.CustomProtocol = config.CustomProtocolOpenAI
+	cfg.Provider.CustomBaseURL = srv.URL + "/v1"
+	cfg.Provider.CustomModel = "test-model"
+	pol, err := config.BuildSessionPolicy(config.SessionPolicyInput{
+		Config:          cfg,
+		SessionID:       "sess-timeout",
+		Epoch:           1,
+		PinnedDisplayID: "disp-1",
+	})
+	if err != nil {
+		t.Fatalf("BuildSessionPolicy: %v", err)
+	}
+
+	prov, err := NewProvider(Options{
+		Secrets:     config.NewMemorySecretStore(),
+		TurnTimeout: 80 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	defer func() { _ = prov.Close() }()
+
+	if prov.Capabilities().SupportsAudioInput {
+		t.Fatal("R07: custom HTTP provider must declare SupportsAudioInput=false")
+	}
+	if err := prov.Connect(context.Background(), pol); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+
+	// R07: Audio-only turn MUST be rejected explicitly instead of silently dropping speech.
+	if err := prov.SubmitTurn(context.Background(), realtime.TurnInput{
+		SessionID:  pol.SessionID(),
+		Epoch:      1,
+		TurnID:     "audio-only",
+		AudioPCM16: [][]byte{{1, 2, 3, 4}},
+	}); !errors.Is(err, ErrAudioInputNotSupported) {
+		t.Fatalf("R07: expected ErrAudioInputNotSupported, got %v", err)
+	}
+
+	// R03: Hanging request past TurnTimeout MUST emit terminal EventError (not swallow silently).
+	if err := prov.SubmitTurn(context.Background(), realtime.TurnInput{
+		SessionID: pol.SessionID(),
+		Epoch:     1,
+		TurnID:    "turn-hang",
+		Text:      "Will time out",
+	}); err != nil {
+		t.Fatalf("SubmitTurn hang: %v", err)
+	}
+
+	gotTimeoutErr := false
+	deadline := time.After(2 * time.Second)
+	for !gotTimeoutErr {
+		select {
+		case ev := <-prov.Events():
+			if ev.Kind == realtime.EventSessionReady {
+				continue
+			}
+			if ev.Kind == realtime.EventError && ev.TurnID == "turn-hang" && ev.ReasonCode == "turn_timeout" {
+				gotTimeoutErr = true
+			}
+		case <-deadline:
+			t.Fatal("R03 REGRESSION: hanging Custom turn failed to emit terminal EventError after TurnTimeout")
+		}
+	}
+
+	// Next turn immediately succeeds!
+	if err := prov.SubmitTurn(context.Background(), realtime.TurnInput{
+		SessionID: pol.SessionID(),
+		Epoch:     1,
+		TurnID:    "turn-recover",
+		Text:      "Second question",
+	}); err != nil {
+		t.Fatalf("SubmitTurn recover: %v", err)
+	}
+	gotRecover := false
+	deadline2 := time.After(2 * time.Second)
+	for !gotRecover {
+		select {
+		case ev := <-prov.Events():
+			if ev.Kind == realtime.EventTurnComplete && ev.TurnID == "turn-recover" {
+				gotRecover = true
+			}
+		case <-deadline2:
+			t.Fatal("timed out waiting for recovery turn completion")
+		}
 	}
 }

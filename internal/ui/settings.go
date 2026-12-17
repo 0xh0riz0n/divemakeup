@@ -189,6 +189,9 @@ type SettingsState struct {
 	probeGen       atomic.Uint64
 	decProbeGen    atomic.Uint64
 	planProbeGen   atomic.Uint64
+	credRev        atomic.Uint64 // Non-secret credential revision counter (zero plaintext key in signatures; Astra P2-5/P2-6).
+	decCredRev     atomic.Uint64
+	planCredRev    atomic.Uint64
 }
 
 // NewSettingsState initializes SettingsState from initialCfg sharing langSig.
@@ -329,7 +332,8 @@ func (st *SettingsState) SetCompletedSandboxes(ids []string) {
 	st.CompletedSandboxes.Set(&cp)
 }
 
-// ClearDraft immediately clears any unsaved API key draft and transient feedback on close/hide.
+// ClearDraft immediately clears any unsaved API key draft, invalidates in-flight probes,
+// and resets transient feedback on close/hide (Astra R06).
 func (st *SettingsState) ClearDraft() {
 	st.KeyDraft.Set("")
 	if st.DecisionKeyDraft != nil {
@@ -342,9 +346,86 @@ func (st *SettingsState) ClearDraft() {
 	if st.FeedbackError != nil {
 		st.FeedbackError.Set(false)
 	}
+	st.invalidateAllProbes()
+}
+
+func (st *SettingsState) invalidateProviderProbe() {
+	st.probeGen.Add(1)
+	if st.TestingConn != nil {
+		st.TestingConn.Set(false)
+	}
 	st.setConnResult("", false)
+}
+
+func (st *SettingsState) invalidateDecisionProbe() {
+	st.decProbeGen.Add(1)
+	if st.DecisionTesting != nil {
+		st.DecisionTesting.Set(false)
+	}
 	st.setDecisionConnResult("", false)
+}
+
+func (st *SettingsState) invalidatePlannerProbe() {
+	st.planProbeGen.Add(1)
+	if st.PlannerTesting != nil {
+		st.PlannerTesting.Set(false)
+	}
 	st.setPlannerConnResult("", false)
+}
+
+func (st *SettingsState) invalidateAllProbes() {
+	st.invalidateProviderProbe()
+	st.invalidateDecisionProbe()
+	st.invalidatePlannerProbe()
+}
+
+func signalStr(sig *ui.Signal[string]) string {
+	if sig == nil {
+		return ""
+	}
+	return sig.Get()
+}
+
+func (st *SettingsState) providerProbeSignature() string {
+	return strings.Join([]string{
+		signalStr(st.Provider),
+		signalStr(st.QwenRegion),
+		signalStr(st.QwenModel),
+		signalStr(st.WorkspaceID),
+		signalStr(st.GeminiModel),
+		signalStr(st.OpenAIModel),
+		signalStr(st.CustomProtocol),
+		signalStr(st.CustomBaseURL),
+		signalStr(st.CustomModel),
+		strconv.FormatUint(st.credRev.Load(), 10),
+	}, "\x00")
+}
+
+func (st *SettingsState) decisionProbeSignature() string {
+	return strings.Join([]string{
+		signalStr(st.DecisionStrategy),
+		signalStr(st.DecisionBackend),
+		signalStr(st.DecisionGeminiModel),
+		signalStr(st.DecisionClefAccountID),
+		signalStr(st.DecisionClefModel),
+		signalStr(st.DecisionStructuredURL),
+		signalStr(st.DecisionStructuredModel),
+		strconv.FormatUint(st.decCredRev.Load(), 10),
+	}, "\x00")
+}
+
+func (st *SettingsState) plannerProbeSignature() string {
+	enabled := "0"
+	if st.PlannerEnabled != nil && st.PlannerEnabled.Get() {
+		enabled = "1"
+	}
+	return strings.Join([]string{
+		enabled,
+		signalStr(st.PlannerProtocol),
+		signalStr(st.PlannerBaseURL),
+		signalStr(st.PlannerModel),
+		strconv.FormatUint(st.planCredRev.Load(), 10),
+	}, "\x00")
 }
 
 func (st *SettingsState) setFeedback(msg string, isErr bool) {
@@ -436,7 +517,7 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 	}
 	st.KeyDraft.Set("")
 	st.KeyConfigured.Set(keyConfigured)
-	st.setConnResult("", false)
+	st.invalidateAllProbes()
 
 	// Sync L1 Decision Model & L3 General Planner fields
 	if st.DecisionStrategy != nil {
@@ -658,6 +739,13 @@ func (st *SettingsState) saveDraftSecret(sk config.SecretKey, draftSig *ui.Signa
 	if configuredSig != nil {
 		configuredSig.Set(true)
 	}
+	if draftSig == st.DecisionKeyDraft {
+		st.decCredRev.Add(1)
+		st.invalidateDecisionProbe()
+	} else if draftSig == st.PlannerKeyDraft {
+		st.planCredRev.Add(1)
+		st.invalidatePlannerProbe()
+	}
 	st.setFeedback(c.SettingsKeySaved, false)
 	return nil
 }
@@ -697,6 +785,8 @@ func (st *SettingsState) SaveAPIKeyFromDraft() error {
 		}
 	}
 	st.KeyConfigured.Set(true)
+	st.credRev.Add(1)
+	st.invalidateProviderProbe()
 	st.setFeedback(c.SettingsKeySaved, false)
 	return nil
 }
@@ -704,7 +794,6 @@ func (st *SettingsState) SaveAPIKeyFromDraft() error {
 // BuildConfig constructs a validated config.Config snapshot from current UI Signals.
 // Rejects malformed numeric strings explicitly instead of silently preserving stale values.
 func (st *SettingsState) BuildConfig() (config.Config, error) {
-	c := copyFor(st.Lang.Get())
 	cfg := st.baseCfg.Clone()
 	cfg.Provider.Active = config.ProviderID(strings.TrimSpace(st.Provider.Get()))
 	cfg.Provider.QwenRegion = config.QwenRegion(strings.TrimSpace(st.QwenRegion.Get()))
@@ -775,26 +864,26 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 
 	secs, err := strconv.Atoi(strings.TrimSpace(st.ToggleMaxSecs.Get()))
 	if err != nil {
-		return config.Config{}, errors.New(c.SettingsInvalidNum)
+		return config.Config{}, errInvalidNumericInput
 	}
 	cfg.Audio.MaxTogglePTTDurationSec = secs
 
 	cfg.Privacy.ProtectTerminals = st.ProtectTerminal.Get()
 	mins, err := strconv.Atoi(strings.TrimSpace(st.MaxSessionMin.Get()))
 	if err != nil {
-		return config.Config{}, errors.New(c.SettingsInvalidNum)
+		return config.Config{}, errInvalidNumericInput
 	}
 	cfg.Budget.MaxSessionMinutes = mins
 
 	soft, err := strconv.ParseFloat(strings.TrimSpace(st.SoftCostUSD.Get()), 64)
 	if err != nil {
-		return config.Config{}, errors.New(c.SettingsInvalidNum)
+		return config.Config{}, errInvalidNumericInput
 	}
 	cfg.Budget.SoftCostWarningUSD = soft
 
 	hard, err := strconv.ParseFloat(strings.TrimSpace(st.HardCostUSD.Get()), 64)
 	if err != nil {
-		return config.Config{}, errors.New(c.SettingsInvalidNum)
+		return config.Config{}, errInvalidNumericInput
 	}
 	cfg.Budget.HardCostLimitUSD = hard
 
@@ -813,76 +902,52 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	return cfg, nil
 }
 
+var errInvalidNumericInput = errors.New("settings: invalid numeric input")
+
 func localizedSettingsError(lang Language, err error) string {
 	if err == nil {
 		return ""
 	}
-	msg := strings.ToLower(err.Error())
-	if lang == LangZH || lang == LangZHTW {
-		switch {
-		case strings.Contains(msg, "workspace_id"):
-			return "工作区 ID 仅支持字母、数字与短横线，或留空使用默认服务。"
-		case strings.Contains(msg, "qwen region"):
-			return "所选区域暂不支持当前实时模型，请选择「中国内地」或「国际 / 新加坡」。"
-		case strings.Contains(msg, "plain http://"):
-			return "远程自定义模型必须使用 https://；仅本机 Ollama/LM Studio (127.0.0.1/localhost) 允许 http://。"
-		case strings.Contains(msg, "clef_account_id"):
-			return "请填写有效的 Cloudflare Account ID（仅限字母、数字、短横线或下划线）。"
-		case strings.Contains(msg, "custom_base_url") || strings.Contains(msg, "planner.base_url") || strings.Contains(msg, "structured_base_url"):
-			return "请输入合法的接口地址 (Base URL)。"
-		case strings.Contains(msg, "custom_model") || strings.Contains(msg, "qwen_model") || strings.Contains(msg, "gemini_model") || strings.Contains(msg, "openai_model"):
-			return "请输入有效的模型版本 ID。"
-		case strings.Contains(msg, "secret not found") || strings.Contains(msg, "empty api key"):
-			return "请先输入或保存 API 密钥后再测试。"
-		case strings.Contains(msg, "unauthorized") || strings.Contains(msg, "401") || strings.Contains(msg, "403"):
-			return "鉴权失败 (401/403)，请检查 API 密钥与权限。"
-		case strings.Contains(msg, "404"):
-			return "接口地址或模型不存在 (404)，请核对 Base URL 与模型 ID。"
-		case strings.Contains(msg, "429"):
-			return "上游限流或额度不足 (429)，请稍后再试。"
-		case strings.Contains(msg, "max_toggle_ptt"):
-			return "单次语音上限需在 5 到 120 秒之间。"
-		case strings.Contains(msg, "max_session_minutes"):
-			return "最长会话时长需在 1 到 480 分钟之间。"
-		case strings.Contains(msg, "soft_cost"):
-			return "提醒阈值不能高于费用上限。"
-		case strings.Contains(msg, "secret store") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential"):
-			return "系统凭据库已锁定或不可用，请解锁钥匙串后重试。"
-		default:
-			return err.Error()
-		}
+	c := copyFor(lang)
+	if errors.Is(err, errInvalidNumericInput) {
+		return c.SettingsInvalidNum
 	}
+	msg := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(msg, "workspace_id"):
-		return "Workspace ID may contain only letters, digits, and hyphens, or stay empty."
+		return c.ErrWorkspaceID
 	case strings.Contains(msg, "qwen region"):
-		return "Selected region is unsupported for Qwen Realtime — choose China or Global."
+		return c.ErrQwenRegion
 	case strings.Contains(msg, "plain http://"):
-		return "Remote endpoints must use https://; http:// is allowed only for local localhost/127.0.0.1."
+		return c.ErrPlainHTTP
 	case strings.Contains(msg, "clef_account_id"):
-		return "Enter a valid Cloudflare Account ID."
+		return c.ErrClefAccountID
 	case strings.Contains(msg, "custom_base_url") || strings.Contains(msg, "planner.base_url") || strings.Contains(msg, "structured_base_url"):
-		return "Enter a valid Base URL (https://... or http://127.0.0.1:...)."
-	case strings.Contains(msg, "custom_model") || strings.Contains(msg, "qwen_model") || strings.Contains(msg, "gemini_model") || strings.Contains(msg, "openai_model"):
-		return "Enter a valid model version ID."
-	case strings.Contains(msg, "secret not found") || strings.Contains(msg, "empty api key"):
-		return "Enter or save an API key first."
+		return c.ErrInvalidBaseURL
+	case strings.Contains(msg, "custom_model") || strings.Contains(msg, "qwen_model") || strings.Contains(msg, "gemini_model") || strings.Contains(msg, "openai_model") || strings.Contains(msg, "clef_model") || strings.Contains(msg, "planner.model") || strings.Contains(msg, "structured_model"):
+		return c.ErrInvalidModelID
+	case errors.Is(err, config.ErrSecretNotFound) || strings.Contains(msg, "secret not found") || strings.Contains(msg, "empty api key"):
+		return c.ErrSecretMissing
 	case strings.Contains(msg, "unauthorized") || strings.Contains(msg, "401") || strings.Contains(msg, "403"):
-		return "Authentication rejected (401/403) — check your API key."
+		return c.ErrAuthFailed
 	case strings.Contains(msg, "404"):
-		return "Endpoint or model not found (404) — verify Base URL and Model ID."
+		return c.ErrEndpointNotFound
 	case strings.Contains(msg, "429"):
-		return "Upstream rate-limited (429) — retry shortly."
+		return c.ErrRateLimited
 	case strings.Contains(msg, "max_toggle_ptt"):
-		return "Max voice clip length must be between 5 and 120 seconds."
+		return c.ErrTogglePTTBounds
 	case strings.Contains(msg, "max_session_minutes"):
-		return "Max session duration must be between 1 and 480 minutes."
+		return c.ErrSessionMinBounds
 	case strings.Contains(msg, "soft_cost"):
-		return "Cost warning threshold cannot exceed the hard limit."
-	case strings.Contains(msg, "secret store") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential"):
-		return "OS credential store is locked — unlock Keychain / Credential Manager and retry."
+		return c.ErrSoftCostExceeds
+	case errors.Is(err, config.ErrSecretStoreUnsupported) || strings.Contains(msg, "secret store") || strings.Contains(msg, "keychain") || strings.Contains(msg, "credential"):
+		return c.ErrKeychainLocked
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "timed out") || strings.Contains(msg, "deadline exceeded"):
+		return c.ErrProbeTimeout
+	case strings.Contains(msg, "unreachable") || strings.Contains(msg, "tls") || strings.Contains(msg, "dial"):
+		return c.ErrNetworkUnreachable
 	default:
-		return err.Error()
+		return c.ErrGenericSettings
 	}
 }
 
@@ -1123,21 +1188,28 @@ func RenderSettings(state *SettingsState) {
 		state.OnContext(ctx)
 	}
 
-	// Refresh KeyConfigured and clear stale draft/feedback/probe whenever selected Provider or DecisionBackend changes.
+	// Refresh KeyConfigured and invalidate in-flight probes whenever any model/preset/key field changes (Astra R06).
 	ui.Watch(state.Provider.Get, func(_, _ string) {
 		state.KeyDraft.Set("")
 		state.setFeedback("", false)
-		state.setConnResult("", false)
+		state.invalidateProviderProbe()
 		if state.OnProviderChanged != nil {
 			state.KeyConfigured.Set(state.OnProviderChanged(state.ActiveSecretKey()))
 		}
+	})
+	ui.Watch(state.providerProbeSignature, func(_, _ string) {
+		state.invalidateProviderProbe()
+	})
+	ui.Watch(state.KeyDraft.Get, func(_, _ string) {
+		state.credRev.Add(1)
+		state.invalidateProviderProbe()
 	})
 	if state.DecisionBackend != nil {
 		ui.Watch(state.DecisionBackend.Get, func(_, _ string) {
 			if state.DecisionKeyDraft != nil {
 				state.DecisionKeyDraft.Set("")
 			}
-			state.setDecisionConnResult("", false)
+			state.invalidateDecisionProbe()
 			if state.DecisionKeyConfigured != nil && state.OnProviderChanged != nil {
 				sk := state.ActiveDecisionSecretKey()
 				configured := sk != "" && state.OnProviderChanged(sk)
@@ -1146,6 +1218,24 @@ func RenderSettings(state *SettingsState) {
 				}
 				state.DecisionKeyConfigured.Set(configured)
 			}
+		})
+	}
+	ui.Watch(state.decisionProbeSignature, func(_, _ string) {
+		state.invalidateDecisionProbe()
+	})
+	if state.DecisionKeyDraft != nil {
+		ui.Watch(state.DecisionKeyDraft.Get, func(_, _ string) {
+			state.decCredRev.Add(1)
+			state.invalidateDecisionProbe()
+		})
+	}
+	ui.Watch(state.plannerProbeSignature, func(_, _ string) {
+		state.invalidatePlannerProbe()
+	})
+	if state.PlannerKeyDraft != nil {
+		ui.Watch(state.PlannerKeyDraft.Get, func(_, _ string) {
+			state.planCredRev.Add(1)
+			state.invalidatePlannerProbe()
 		})
 	}
 
@@ -1695,6 +1785,8 @@ func renderDecisionModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 							state.setFeedback(localizedSettingsError(state.Lang.Get(), err), true)
 						} else if state.DecisionKeyConfigured != nil {
 							state.DecisionKeyConfigured.Set(false)
+							state.decCredRev.Add(1)
+							state.invalidateDecisionProbe()
 							state.setFeedback(c.SettingsKeyNotSet, false)
 						}
 					}
@@ -1723,11 +1815,12 @@ func renderDecisionModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 					}
 					state.setDecisionConnResult(c.SettingsTestingConn, false)
 					myGen := state.decProbeGen.Add(1)
-					go func(probeCfg config.Config, keyBuf []byte, gen uint64) {
+					expectedSig := state.decisionProbeSignature()
+					go func(probeCfg config.Config, keyBuf []byte, gen uint64, sig string) {
 						defer config.ZeroBytes(keyBuf)
 						lat, probeErr := state.OnTestDecisionConnection(probeCfg, keyBuf)
 						ctx.Post(func() {
-							if state.decProbeGen.Load() != gen {
+							if state.decProbeGen.Load() != gen || state.decisionProbeSignature() != sig {
 								return
 							}
 							if state.DecisionTesting != nil {
@@ -1740,7 +1833,7 @@ func renderDecisionModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 							}
 							state.setDecisionConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
 						})
-					}(cfg, draftCopy, myGen)
+					}(cfg, draftCopy, myGen, expectedSig)
 				}).Children(func() {
 					ui.Icon(iconZap).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
 					ui.Text(func() string {
@@ -1900,6 +1993,8 @@ func renderPlannerModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 							state.setFeedback(localizedSettingsError(state.Lang.Get(), err), true)
 						} else if state.PlannerKeyConfigured != nil {
 							state.PlannerKeyConfigured.Set(false)
+							state.planCredRev.Add(1)
+							state.invalidatePlannerProbe()
 							state.setFeedback(c.SettingsKeyNotSet, false)
 						}
 					}
@@ -1927,11 +2022,12 @@ func renderPlannerModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 					}
 					state.setPlannerConnResult(c.SettingsTestingConn, false)
 					myGen := state.planProbeGen.Add(1)
-					go func(probeCfg config.Config, keyBuf []byte, gen uint64) {
+					expectedSig := state.plannerProbeSignature()
+					go func(probeCfg config.Config, keyBuf []byte, gen uint64, sig string) {
 						defer config.ZeroBytes(keyBuf)
 						lat, probeErr := state.OnTestPlannerConnection(probeCfg, keyBuf)
 						ctx.Post(func() {
-							if state.planProbeGen.Load() != gen {
+							if state.planProbeGen.Load() != gen || state.plannerProbeSignature() != sig {
 								return
 							}
 							if state.PlannerTesting != nil {
@@ -1944,7 +2040,7 @@ func renderPlannerModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 							}
 							state.setPlannerConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
 						})
-					}(cfg, draftCopy, myGen)
+					}(cfg, draftCopy, myGen, expectedSig)
 				}).Children(func() {
 					ui.Icon(iconZap).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
 					ui.Text(func() string {
@@ -2206,6 +2302,8 @@ func renderRealtimeModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 							state.setFeedback(localizedSettingsError(state.Lang.Get(), err), true)
 						} else {
 							state.KeyConfigured.Set(false)
+							state.credRev.Add(1)
+							state.invalidateProviderProbe()
 							state.setFeedback(c.SettingsKeyNotSet, false)
 						}
 					}
@@ -2234,11 +2332,12 @@ func renderRealtimeModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 					}
 					state.setConnResult(c.SettingsTestingConn, false)
 					myGen := state.probeGen.Add(1)
-					go func(probeCfg config.Config, keyBuf []byte, gen uint64) {
+					expectedSig := state.providerProbeSignature()
+					go func(probeCfg config.Config, keyBuf []byte, gen uint64, sig string) {
 						defer config.ZeroBytes(keyBuf)
 						lat, probeErr := state.OnTestConnection(probeCfg, keyBuf)
 						ctx.Post(func() {
-							if state.probeGen.Load() != gen {
+							if state.probeGen.Load() != gen || state.providerProbeSignature() != sig {
 								return
 							}
 							if state.TestingConn != nil {
@@ -2251,7 +2350,7 @@ func renderRealtimeModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 							}
 							state.setConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
 						})
-					}(cfg, draftCopy, myGen)
+					}(cfg, draftCopy, myGen, expectedSig)
 				}).Children(func() {
 					ui.Icon(iconZap).Style(s.Width(14), s.Height(14), s.TextColor(tokAccent))
 					ui.Text(func() string {

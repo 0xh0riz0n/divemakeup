@@ -12,12 +12,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/decision"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/dsl"
 	"github.com/web-casa/divemakeup/internal/engine/classic"
 	"github.com/web-casa/divemakeup/internal/ipc"
+	"github.com/web-casa/divemakeup/internal/platform/keychain"
 	"github.com/web-casa/divemakeup/internal/platform/observe"
 	"github.com/web-casa/divemakeup/internal/ports"
 	"github.com/web-casa/divemakeup/internal/privacy"
@@ -140,7 +142,7 @@ func parseShareMode(raw string) (domain.ShareMode, error) {
 
 func runClassicTask(
 	logger *slog.Logger,
-	ticketFile, taskID, prompt, provider, endpoint, model, apiKeyEnv, shareModeStr, displayIDsCSV string,
+	configPath, ticketFile, taskID, prompt, provider, endpoint, model, apiKeyEnv, shareModeStr, displayIDsCSV string,
 	excludePID, maxSteps int,
 	approvalWait time.Duration,
 ) int {
@@ -207,18 +209,29 @@ func runClassicTask(
 		return 1
 	}
 
-	apiKey := ""
-	if strings.TrimSpace(apiKeyEnv) != "" {
-		apiKey = os.Getenv(strings.TrimSpace(apiKeyEnv))
+	secReader := keychain.NewReader(config.DefaultServiceID)
+	resolved, persistedCfg, rErr := resolveClassicPlannerSettings(classicPlannerResolveOpts{
+		ConfigPath:   configPath,
+		FlagProvider: provider,
+		FlagEndpoint: endpoint,
+		FlagModel:    model,
+		FlagKeyEnv:   apiKeyEnv,
+		Secrets:      secReader,
+	})
+	if rErr != nil {
+		logger.Error("resolve classic planner configuration failed", "err", rErr)
+		return 1
 	}
+	defer config.ZeroBytes(resolved.APIKey)
+	logger.Info("resolved classic planner", "source", resolved.Source, "protocol", resolved.Protocol, "model", resolved.Model)
 
 	var planner classic.Planner
-	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "anthropic":
+	switch resolved.Protocol {
+	case config.CustomProtocolAnthropic:
 		ap, pErr := classic.NewAnthropicCompatPlanner(classic.AnthropicCompatConfig{
-			Endpoint: endpoint,
-			Model:    model,
-			APIKey:   apiKey,
+			Endpoint:    resolved.Endpoint,
+			Model:       resolved.Model,
+			APIKeyBytes: resolved.APIKey,
 		})
 		if pErr != nil {
 			logger.Error("init Anthropic classic planner failed", "err", pErr)
@@ -228,9 +241,9 @@ func runClassicTask(
 		planner = ap
 	default:
 		op, pErr := classic.NewOpenAICompatPlanner(classic.OpenAICompatConfig{
-			Endpoint: endpoint,
-			Model:    model,
-			APIKey:   apiKey,
+			Endpoint:    resolved.Endpoint,
+			Model:       resolved.Model,
+			APIKeyBytes: resolved.APIKey,
 		})
 		if pErr != nil {
 			logger.Error("init OpenAI-compat classic planner failed", "err", pErr)
@@ -239,6 +252,7 @@ func runClassicTask(
 		defer op.Close()
 		planner = op
 	}
+	decider := buildRuntimeDecisionRouter(persistedCfg.Decision, secReader)
 
 	var excludePIDs []int
 	if excludePID > 0 {
@@ -272,6 +286,7 @@ func runClassicTask(
 		Observer:             obsAdapter,
 		Proposer:             &ipcActionProposer{client: client},
 		Planner:              planner,
+		Decider:              decider,
 		Steps:                &ipcStepPersistence{client: client, claimGen: claim.ClaimGen},
 		ExclusionHealthy:     obsAdapter.Healthy,
 		EpochCheck:           epochCheck,
@@ -344,6 +359,7 @@ func runClassicTask(
 }
 
 func main() {
+	configPath := flag.String("config", "", "Optional path to Dive Makeup config.json (defaults to OS user config path; supplies L3 Planner & L1 Decision)")
 	ticketFile := flag.String("ticket-file", "", "Optional one-shot 0600 IPC ticket file to submit a proposal or run Classic task")
 	proposalFile := flag.String("proposal-file", "", "Path to JSON proposal file (or '-' for stdin; avoids argv exposure)")
 	proposalJSON := flag.String("proposal-json", "", "Deprecated: inline JSON proposal (prefer -proposal-file to avoid argv exposure)")
@@ -363,7 +379,7 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	if *ticketFile != "" && strings.TrimSpace(*classicPrompt) != "" {
-		os.Exit(runClassicTask(logger, *ticketFile, *classicTaskID, *classicPrompt, *classicProvider, *classicEndpoint, *classicModel, *classicKeyEnv, *classicShareMode, *classicDisplayIDs, *classicExcludePID, *classicMaxSteps, *classicApprovalWait))
+		os.Exit(runClassicTask(logger, *configPath, *ticketFile, *classicTaskID, *classicPrompt, *classicProvider, *classicEndpoint, *classicModel, *classicKeyEnv, *classicShareMode, *classicDisplayIDs, *classicExcludePID, *classicMaxSteps, *classicApprovalWait))
 	}
 
 	if *ticketFile != "" {

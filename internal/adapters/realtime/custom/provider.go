@@ -49,13 +49,14 @@ When you want to highlight elements on screen, append a fenced JSON block using 
 Valid ops: circle, rect, line, polyline, arc, label, platter, clear.`
 
 var (
-	ErrProviderClosed      = errors.New("custom: provider is closed")
-	ErrNotConnected        = errors.New("custom: provider is not connected")
-	ErrAlreadyUsed         = errors.New("custom: provider is single-use; create a fresh instance to reconnect")
-	ErrInvalidPolicy       = errors.New("custom: invalid or non-custom session policy")
-	ErrRedirectDisallowed  = errors.New("custom: HTTP redirects are forbidden for API requests")
-	ErrMissingSecretReader = errors.New("custom: SecretReader is required")
-	ErrEpochRevoked        = errors.New("custom: turn epoch already revoked")
+	ErrProviderClosed         = errors.New("custom: provider is closed")
+	ErrNotConnected           = errors.New("custom: provider is not connected")
+	ErrAlreadyUsed            = errors.New("custom: provider is single-use; create a fresh instance to reconnect")
+	ErrInvalidPolicy          = errors.New("custom: invalid or non-custom session policy")
+	ErrRedirectDisallowed     = errors.New("custom: HTTP redirects are forbidden for API requests")
+	ErrMissingSecretReader    = errors.New("custom: SecretReader is required")
+	ErrEpochRevoked           = errors.New("custom: turn epoch already revoked")
+	ErrAudioInputNotSupported = errors.New("custom: audio input is not supported; use text input instead")
 )
 
 var _ realtime.Provider = (*Provider)(nil)
@@ -116,7 +117,10 @@ func NewProvider(opts Options) (*Provider, error) {
 func newHardenedHTTPClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+			IdleConnTimeout:     30 * time.Second,
+			MaxIdleConns:        4,
+			MaxIdleConnsPerHost: 2,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return ErrRedirectDisallowed
@@ -136,6 +140,7 @@ func (p *Provider) Capabilities() realtime.ProviderCapabilities {
 	return realtime.ProviderCapabilities{
 		SupportsOnDemandTurnImage:     true,
 		SupportsContinuousVideo:       false,
+		SupportsAudioInput:            false,
 		SupportsAudioOutput:           false,
 		SupportsStructuredAnnotations: true,
 		SupportsSessionResumption:     false,
@@ -214,6 +219,9 @@ func (p *Provider) Connect(_ context.Context, policy config.SessionPolicy) error
 
 // SubmitTurn sends the current screenshot + prompt to the configured OpenAI- or Anthropic-compatible API.
 func (p *Provider) SubmitTurn(ctx context.Context, in realtime.TurnInput) error {
+	if len(in.AudioPCM16) > 0 && strings.TrimSpace(in.Text) == "" {
+		return ErrAudioInputNotSupported
+	}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -244,12 +252,18 @@ func (p *Provider) SubmitTurn(ctx context.Context, in realtime.TurnInput) error 
 	go func() {
 		defer p.wg.Done()
 		defer cancel()
-		p.runTurn(turnCtx, sid, baseURL, protocol, model, historySnap, in)
+		p.runTurn(turnCtx, ctx, sid, baseURL, protocol, model, historySnap, in)
 	}()
 	return nil
 }
 
-func (p *Provider) runTurn(ctx context.Context, sid, baseURL string, protocol config.CustomProtocol, model string, history []chatHistoryItem, in realtime.TurnInput) {
+func (p *Provider) isEpochRevokedOrClosed(epoch uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed || epoch <= p.revokedEpoch
+}
+
+func (p *Provider) runTurn(turnCtx, parentCtx context.Context, sid, baseURL string, protocol config.CustomProtocol, model string, history []chatHistoryItem, in realtime.TurnInput) {
 	apiKey, err := p.opts.Secrets.Get(config.SecretKeyCustomAPIKey)
 	if err != nil {
 		if !config.IsSecretMissing(err) || !config.IsLoopbackEndpoint(baseURL) {
@@ -303,12 +317,30 @@ func (p *Provider) runTurn(ctx context.Context, sid, baseURL string, protocol co
 	var replyText string
 	var inTok, outTok int64
 	if protocol == config.CustomProtocolAnthropic {
-		replyText, inTok, outTok, err = p.callAnthropic(ctx, baseURL, model, apiKey, sysPrompt, history, userText, jpegB64)
+		replyText, inTok, outTok, err = p.callAnthropic(turnCtx, baseURL, model, apiKey, sysPrompt, history, userText, jpegB64)
 	} else {
-		replyText, inTok, outTok, err = p.callOpenAI(ctx, baseURL, model, apiKey, sysPrompt, history, userText, jpegB64)
+		replyText, inTok, outTok, err = p.callOpenAI(turnCtx, baseURL, model, apiKey, sysPrompt, history, userText, jpegB64)
 	}
 	if err != nil {
-		if ctx.Err() != nil {
+		// Distinguish explicit cancellation/revocation from adapter turn timeout (Astra R03):
+		// a live turn hitting TurnTimeout MUST emit a terminal EventError so TutorEngine clears
+		// activeTurnID and releases its budget reservation.
+		if p.isEpochRevokedOrClosed(in.Epoch) || errors.Is(parentCtx.Err(), context.Canceled) {
+			return
+		}
+		if errors.Is(turnCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			p.emitIfEpochValid(in.Epoch, realtime.Event{
+				Kind:       realtime.EventError,
+				SessionID:  sid,
+				Epoch:      in.Epoch,
+				TurnID:     in.TurnID,
+				ObservedAt: time.Now(),
+				ReasonCode: "turn_timeout",
+				Err:        errors.New("custom: request timed out"),
+			})
+			return
+		}
+		if turnCtx.Err() != nil {
 			return
 		}
 		p.emitIfEpochValid(in.Epoch, realtime.Event{
@@ -626,6 +658,9 @@ func (p *Provider) Close() error {
 		cancel()
 	}
 	p.wg.Wait()
+	if p.httpClient != nil {
+		p.httpClient.CloseIdleConnections()
+	}
 	p.closeEvents()
 	return nil
 }
@@ -650,6 +685,7 @@ func ProbeConnection(ctx context.Context, protocol config.CustomProtocol, rawBas
 	defer cancel()
 
 	client := newHardenedHTTPClient()
+	defer client.CloseIdleConnections()
 	start := time.Now()
 
 	modelsURL := buildEndpointPath(baseURL, "/models")

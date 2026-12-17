@@ -453,6 +453,7 @@ func (p *Provider) Capabilities() realtime.ProviderCapabilities {
 	return realtime.ProviderCapabilities{
 		SupportsOnDemandTurnImage:     true,
 		SupportsContinuousVideo:       true,
+		SupportsAudioInput:            true,
 		SupportsAudioOutput:           true,
 		SupportsStructuredAnnotations: true,
 		SupportsSessionResumption:     true,

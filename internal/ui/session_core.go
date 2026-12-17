@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -828,17 +829,16 @@ func (c *SessionCore) TestProviderConnection(ctx context.Context, cfg config.Con
 	defer cancel()
 
 	// Build a temporary SecretReader preferring an unsaved draftKey over stored OS Keychain credentials.
+	// Use bytes.TrimSpace directly and wipe temporary store copy via defer Delete on every exit (Astra R09).
 	var reader config.SecretReader = c.secrets
 	sk := clean.Provider.ActiveSecretKey()
-	trimmedDraft := strings.TrimSpace(string(draftKey))
-	if trimmedDraft != "" && sk != "" {
+	trimmedDraft := bytes.TrimSpace(draftKey)
+	if len(trimmedDraft) > 0 && sk != "" {
 		mem := config.NewMemorySecretStore()
-		b := []byte(trimmedDraft)
-		err := mem.Set(sk, b)
-		config.ZeroBytes(b)
-		if err != nil {
+		if err := mem.Set(sk, trimmedDraft); err != nil {
 			return 0, err
 		}
+		defer func() { _ = mem.Delete(sk) }()
 		reader = mem
 	}
 
@@ -899,18 +899,16 @@ func (c *SessionCore) TestDecisionConnection(ctx context.Context, cfg config.Con
 		return 0, nil
 	}
 
-	// Build temporary SecretReader preferring unsaved draftKey over stored OS Keychain keys.
+	// Build temporary SecretReader preferring unsaved draftKey over stored OS Keychain keys (Astra R09).
 	var reader config.SecretReader = c.secrets
 	sk := clean.Decision.ActiveSecretKey()
-	trimmedDraft := strings.TrimSpace(string(draftKey))
-	if trimmedDraft != "" && sk != "" {
+	trimmedDraft := bytes.TrimSpace(draftKey)
+	if len(trimmedDraft) > 0 && sk != "" {
 		mem := config.NewMemorySecretStore()
-		b := []byte(trimmedDraft)
-		err := mem.Set(sk, b)
-		config.ZeroBytes(b)
-		if err != nil {
+		if err := mem.Set(sk, trimmedDraft); err != nil {
 			return 0, err
 		}
+		defer func() { _ = mem.Delete(sk) }()
 		reader = mem
 	}
 
@@ -957,9 +955,9 @@ func (c *SessionCore) TestPlannerConnection(ctx context.Context, cfg config.Conf
 		return 0, err
 	}
 	var keyBytes []byte
-	trimmedDraft := strings.TrimSpace(string(draftKey))
-	if trimmedDraft != "" {
-		keyBytes = []byte(trimmedDraft)
+	trimmedDraft := bytes.TrimSpace(draftKey)
+	if len(trimmedDraft) > 0 {
+		keyBytes = append([]byte(nil), trimmedDraft...)
 	} else if c.secrets != nil {
 		if k, err := c.secrets.Get(config.SecretKeyPlannerAPIKey); err == nil {
 			keyBytes = k
@@ -1328,8 +1326,10 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 		c.emitIssue(control.NewIssue(control.IssueScreenPermissionRequired))
 		return errors.New("session: screen recording permission required")
 	}
-	micAllowed := cfg.Audio.MicEnabled && perms.MicGranted()
-	micAdvisoryNeeded := cfg.Audio.MicEnabled && !perms.MicGranted()
+	// Custom HTTP models do not accept raw PCM16 audio input; enforce honest audio capability gate (Astra R07).
+	providerSupportsAudio := cfg.Provider.Active != config.ProviderCustom
+	micAllowed := providerSupportsAudio && cfg.Audio.MicEnabled && perms.MicGranted()
+	micAdvisoryNeeded := providerSupportsAudio && cfg.Audio.MicEnabled && !perms.MicGranted()
 
 	visibleIDs := make([]string, 0, len(liveDisplays))
 	for _, d := range liveDisplays {
@@ -1417,6 +1417,7 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 		Audio:           c.audio,
 		Revisions:       c.overlays,
 		ExclusionHealth: c.exclHealth,
+		Decider:         c.ActiveDecisionRouter(),
 		Callbacks:       c.buildEngineCallbacks(""),
 		NowFn:           c.nowFn,
 	})
@@ -1716,9 +1717,25 @@ func (c *SessionCore) BeginPTT(source PTTSource) (uint64, error) {
 				},
 				OccurredAt: c.nowFn().UTC(),
 			})
-		} else {
-			c.emitIssue(control.NewIssue(control.IssueMicPermissionDenied))
+			return 0, ErrPTTBlockedSafety
 		}
+		if pol.Provider() == config.ProviderCustom {
+			c.emitIssue(control.Issue{
+				Code:      control.IssueMicPermissionDenied,
+				Severity:  control.IssueSeverityInfo,
+				TitleZH:   "自定义 HTTP 模型仅支持文字与截图输入",
+				TitleEN:   "Custom HTTP models use text + screenshot input only",
+				SummaryZH: "当前自定义模型不支持原始语音流，请点击「输入」发送文字问题，或在设置中切换通义千问 / Gemini Live / OpenAI Realtime 以启用语音。",
+				SummaryEN: "Custom OpenAI/Anthropic HTTP endpoints do not accept raw PCM audio. Click Type to send text questions, or switch to Qwen / Gemini Live / OpenAI Realtime for voice.",
+				Actions: []control.IssueAction{
+					{Kind: control.ActionOpenSettings, LabelZH: "切换模型", LabelEN: "Switch Model", Primary: true},
+					{Kind: control.ActionDismiss, LabelZH: "关闭提示", LabelEN: "Dismiss"},
+				},
+				OccurredAt: c.nowFn().UTC(),
+			})
+			return 0, tutor.ErrAudioInputNotSupported
+		}
+		c.emitIssue(control.NewIssue(control.IssueMicPermissionDenied))
 		return 0, ErrPTTBlockedSafety
 	}
 	phase := eng.Phase()

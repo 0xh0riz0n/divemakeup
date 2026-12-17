@@ -211,6 +211,7 @@ func (p *stubProvider) Name() string { return p.name }
 func (p *stubProvider) Capabilities() realtime.ProviderCapabilities {
 	return realtime.ProviderCapabilities{
 		SupportsOnDemandTurnImage:     true,
+		SupportsAudioInput:            true,
 		SupportsAudioOutput:           true,
 		SupportsStructuredAnnotations: true,
 		MaxImageBase64Bytes:           256 * 1024,

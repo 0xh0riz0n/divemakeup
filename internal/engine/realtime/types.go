@@ -16,6 +16,7 @@ import (
 type ProviderCapabilities struct {
 	SupportsOnDemandTurnImage     bool
 	SupportsContinuousVideo       bool
+	SupportsAudioInput            bool
 	SupportsAudioOutput           bool
 	SupportsStructuredAnnotations bool
 	SupportsSessionResumption     bool

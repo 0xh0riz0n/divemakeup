@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/decision"
 	"github.com/web-casa/divemakeup/internal/domain"
 )
@@ -172,6 +173,7 @@ type OpenAICompatConfig struct {
 	Endpoint     string
 	Model        string
 	APIKey       string
+	APIKeyBytes  []byte // Optional byte-slice secret avoiding immutable Go string copies (Astra P2-6).
 	ExtraHeaders map[string]string
 	SendImage    bool
 	Timeout      time.Duration
@@ -212,10 +214,16 @@ func NewOpenAICompatPlanner(cfg OpenAICompatConfig) (*OpenAICompatPlanner, error
 		}
 		hdrs[k] = v
 	}
+	var keyBuf []byte
+	if len(cfg.APIKeyBytes) > 0 {
+		keyBuf = bytes.Clone(bytes.TrimSpace(cfg.APIKeyBytes))
+	} else if s := strings.TrimSpace(cfg.APIKey); s != "" {
+		keyBuf = []byte(s)
+	}
 	return &OpenAICompatPlanner{
 		endpoint:     ep,
 		model:        model,
-		apiKey:       []byte(strings.TrimSpace(cfg.APIKey)),
+		apiKey:       keyBuf,
 		extraHeaders: hdrs,
 		sendImage:    cfg.SendImage,
 		client:       cli,
@@ -328,6 +336,7 @@ type AnthropicCompatConfig struct {
 	Endpoint         string
 	Model            string
 	APIKey           string
+	APIKeyBytes      []byte // Optional byte-slice secret avoiding immutable Go string copies (Astra P2-6).
 	AnthropicVersion string
 	SendImage        bool
 	Timeout          time.Duration
@@ -360,8 +369,14 @@ func NewAnthropicCompatPlanner(cfg AnthropicCompatConfig) (*AnthropicCompatPlann
 	if model == "" {
 		return nil, errors.New("classic anthropic: model is required")
 	}
-	key := strings.TrimSpace(cfg.APIKey)
-	if key == "" {
+	var keyBuf []byte
+	if len(cfg.APIKeyBytes) > 0 {
+		keyBuf = bytes.Clone(bytes.TrimSpace(cfg.APIKeyBytes))
+	} else if s := strings.TrimSpace(cfg.APIKey); s != "" {
+		keyBuf = []byte(s)
+	}
+	// Remote HTTPS Anthropic endpoints require an API key; loopback endpoints (local proxies/Ollama) allow empty key (Astra P2-3).
+	if len(keyBuf) == 0 && !config.IsLoopbackEndpoint(ep) {
 		return nil, errors.New("classic anthropic: api key is required")
 	}
 	ver := strings.TrimSpace(cfg.AnthropicVersion)
@@ -375,7 +390,7 @@ func NewAnthropicCompatPlanner(cfg AnthropicCompatConfig) (*AnthropicCompatPlann
 	return &AnthropicCompatPlanner{
 		endpoint:         ep,
 		model:            model,
-		apiKey:           []byte(key),
+		apiKey:           keyBuf,
 		anthropicVersion: ver,
 		sendImage:        cfg.SendImage,
 		client:           cli,
@@ -472,7 +487,9 @@ func (p *AnthropicCompatPlanner) Plan(ctx context.Context, req PlanRequest) (Pla
 		return PlanDecision{}, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", string(keyCopy))
+	if len(keyCopy) > 0 {
+		httpReq.Header.Set("x-api-key", string(keyCopy))
+	}
 	httpReq.Header.Set("anthropic-version", p.anthropicVersion)
 
 	resp, err := p.client.Do(httpReq)

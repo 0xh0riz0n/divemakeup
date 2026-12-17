@@ -65,6 +65,8 @@ func main() {
 	}
 	if *langFlag != "" {
 		opts.Lang = ui.NormalizeLanguagePref(*langFlag)
+		// Preserve LangExplicit=true for ALL explicit -lang values (including -lang system) so
+		// Settings, OnLocaleChanged, and TCC relaunches honor explicit "-lang system" (Astra R11/P3-1).
 		opts.LangExplicit = true
 	}
 	app := ui.NewDesktopAppWithOptions(opts)

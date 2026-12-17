@@ -1,6 +1,10 @@
 package ui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/web-casa/divemakeup/internal/config"
+)
 
 // Language selects the active UI localization or "system" (follow OS locale).
 type Language string
@@ -43,31 +47,13 @@ func SupportedLanguageOptions(c Copy) []LanguageOption {
 	}
 }
 
-// NormalizeLanguagePref maps a config/CLI string to LangSystem or one of the 8 concrete languages.
+// NormalizeLanguagePref maps a config/CLI string to LangSystem or one of the 8 concrete languages,
+// sharing config.NormalizeLanguageCode so config & UI layers accept identical BCP-47 tags (Astra R12).
 func NormalizeLanguagePref(s string) Language {
-	norm := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(s, "_", "-")))
-	switch {
-	case norm == "" || norm == "system" || norm == "auto":
-		return LangSystem
-	case norm == "zh-tw" || norm == "zh-hk" || norm == "zh-mo" || strings.HasPrefix(norm, "zh-hant"):
-		return LangZHTW
-	case norm == "zh" || norm == "zh-cn" || norm == "zh-sg" || strings.HasPrefix(norm, "zh-hans") || strings.HasPrefix(norm, "zh-"):
-		return LangZH
-	case norm == "ja" || strings.HasPrefix(norm, "ja-"):
-		return LangJA
-	case norm == "de" || strings.HasPrefix(norm, "de-"):
-		return LangDE
-	case norm == "ko" || strings.HasPrefix(norm, "ko-"):
-		return LangKO
-	case norm == "es" || strings.HasPrefix(norm, "es-"):
-		return LangES
-	case norm == "fr" || strings.HasPrefix(norm, "fr-"):
-		return LangFR
-	case norm == "en" || strings.HasPrefix(norm, "en-"):
-		return LangEN
-	default:
-		return LangEN
+	if code := config.NormalizeLanguageCode(s); code != "" {
+		return Language(code)
 	}
+	return LangEN
 }
 
 // NormalizeLanguage maps a config/CLI string to a concrete supported Language (defaulting to LangZH
@@ -89,30 +75,14 @@ func NormalizeLanguage(s string) Language {
 func ResolveSystemLanguage(osLocales ...string) Language {
 	for _, raw := range osLocales {
 		norm := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "_", "-")))
-		// Strip Unix encoding/variant suffixes such as ".utf-8" or "@euro".
 		if idx := strings.IndexAny(norm, ".@"); idx >= 0 {
 			norm = norm[:idx]
 		}
-		if norm == "" || norm == "c" || norm == "posix" {
+		if norm == "" || norm == "c" || norm == "posix" || norm == "system" || norm == "auto" {
 			continue
 		}
-		switch {
-		case norm == "zh-tw" || norm == "zh-hk" || norm == "zh-mo" || strings.HasPrefix(norm, "zh-hant"):
-			return LangZHTW
-		case norm == "zh" || norm == "zh-cn" || norm == "zh-sg" || strings.HasPrefix(norm, "zh-hans") || strings.HasPrefix(norm, "zh-"):
-			return LangZH
-		case norm == "ja" || strings.HasPrefix(norm, "ja-"):
-			return LangJA
-		case norm == "de" || strings.HasPrefix(norm, "de-"):
-			return LangDE
-		case norm == "ko" || strings.HasPrefix(norm, "ko-"):
-			return LangKO
-		case norm == "es" || strings.HasPrefix(norm, "es-"):
-			return LangES
-		case norm == "fr" || strings.HasPrefix(norm, "fr-"):
-			return LangFR
-		case norm == "en" || strings.HasPrefix(norm, "en-"):
-			return LangEN
+		if code := config.NormalizeLanguageCode(norm); code != "" && code != "system" {
+			return Language(code)
 		}
 	}
 	return LangEN
@@ -381,6 +351,25 @@ type Copy struct {
 	TrayOpenReplay     string
 	TrayOpenAbout      string
 	TrayQuit           string
+
+	// Localized Settings & Connectivity Probe Errors (8 languages; Astra R13)
+	ErrWorkspaceID        string
+	ErrQwenRegion         string
+	ErrPlainHTTP          string
+	ErrClefAccountID      string
+	ErrInvalidBaseURL     string
+	ErrInvalidModelID     string
+	ErrSecretMissing      string
+	ErrAuthFailed         string
+	ErrEndpointNotFound   string
+	ErrRateLimited        string
+	ErrTogglePTTBounds    string
+	ErrSessionMinBounds   string
+	ErrSoftCostExceeds    string
+	ErrKeychainLocked     string
+	ErrNetworkUnreachable string
+	ErrProbeTimeout       string
+	ErrGenericSettings    string
 }
 
 func copyFor(lang Language) Copy {
@@ -638,18 +627,35 @@ func copyEN() Copy {
 		ReplayVerified:      "verified",
 		ReplayUnverified:    "unverified",
 
-		TrayTooltip:        "Dive Makeup",
-		TrayShowLiveBar:    "Show LiveBar",
-		TrayHideLiveBar:    "Hide LiveBar",
-		TrayStartLive:      "Start Live Tutor",
-		TrayTogglePTT:      "Toggle Voice Input",
-		TrayInterrupt:      "Pause Reply",
-		TrayStopSession:    "Stop Session",
-		TrayOpenSettings:   "Control Center…",
-		TrayOpenOnboarding: "Setup Guide…",
-		TrayOpenReplay:     "Task Replay…",
-		TrayOpenAbout:      "About Dive Makeup…",
-		TrayQuit:           "Quit Dive Makeup",
+		TrayTooltip:           "Dive Makeup",
+		TrayShowLiveBar:       "Show LiveBar",
+		TrayHideLiveBar:       "Hide LiveBar",
+		TrayStartLive:         "Start Live Tutor",
+		TrayTogglePTT:         "Toggle Voice Input",
+		TrayInterrupt:         "Pause Reply",
+		TrayStopSession:       "Stop Session",
+		TrayOpenSettings:      "Control Center…",
+		TrayOpenOnboarding:    "Setup Guide…",
+		TrayOpenReplay:        "Task Replay…",
+		TrayOpenAbout:         "About Dive Makeup…",
+		TrayQuit:              "Quit Dive Makeup",
+		ErrWorkspaceID:        "Workspace ID may contain only letters, digits, and hyphens, or stay empty.",
+		ErrQwenRegion:         "Selected region is unsupported for Qwen Realtime — choose China or Global.",
+		ErrPlainHTTP:          "Remote endpoints must use https://; http:// is allowed only for local localhost/127.0.0.1.",
+		ErrClefAccountID:      "Enter a valid 32-character hexadecimal Cloudflare Account ID.",
+		ErrInvalidBaseURL:     "Enter a valid Base URL (https://... or http://127.0.0.1:...).",
+		ErrInvalidModelID:     "Enter a valid model version ID.",
+		ErrSecretMissing:      "Enter or save an API key first.",
+		ErrAuthFailed:         "Authentication rejected (401/403) — check your API key and permissions.",
+		ErrEndpointNotFound:   "Endpoint or model not found (404) — verify Base URL and Model ID.",
+		ErrRateLimited:        "Upstream rate-limited (429) — retry shortly.",
+		ErrTogglePTTBounds:    "Max voice clip length must be between 5 and 120 seconds.",
+		ErrSessionMinBounds:   "Max session duration must be between 1 and 480 minutes.",
+		ErrSoftCostExceeds:    "Cost warning threshold cannot exceed the hard limit.",
+		ErrKeychainLocked:     "OS credential store is locked — unlock Keychain / Credential Manager and retry.",
+		ErrNetworkUnreachable: "Network unreachable or TLS handshake failed — check endpoint and connectivity.",
+		ErrProbeTimeout:       "Request timed out — check network latency or endpoint responsiveness.",
+		ErrGenericSettings:    "Configuration validation or connection check failed — verify settings and retry.",
 	}
 }
 
@@ -779,7 +785,7 @@ func copyZH() Copy {
 		DecisionGeminiKeyReuse:      "留空将自动复用主 Gemini Live 密钥，也可单独保存。",
 		DecisionClefAccountID:       "Cloudflare Account ID",
 		PlannerEnableLabel:          "启用独立通用规划大模型 (L3)",
-		PlannerEnableHint:           "用于复杂多步任务规划、深度推理与受控执行（如 DeepSeek、Claude、GPT）；关闭时复用主模型。",
+		PlannerEnableHint:           "用于复杂多步任务规划、深度推理与受控执行（如 DeepSeek、Claude、GPT）；关闭时仅在使用自定义 HTTP 主模型时自动复用。",
 		PresetDeepSeekR1Label:       "DeepSeek 推理",
 		SettingsAPIKey:              "API 密钥",
 		SettingsKeySaved:            "已安全保存",
@@ -885,17 +891,34 @@ func copyZH() Copy {
 		ReplayVerified:      "已验证",
 		ReplayUnverified:    "未验证",
 
-		TrayTooltip:        "Dive Makeup",
-		TrayShowLiveBar:    "显示悬浮条",
-		TrayHideLiveBar:    "隐藏悬浮条",
-		TrayStartLive:      "开始实时教学",
-		TrayTogglePTT:      "切换语音输入",
-		TrayInterrupt:      "打断当前回答",
-		TrayStopSession:    "结束会话",
-		TrayOpenSettings:   "控制中心…",
-		TrayOpenOnboarding: "使用引导…",
-		TrayOpenReplay:     "任务回放…",
-		TrayOpenAbout:      "关于 Dive Makeup…",
-		TrayQuit:           "退出 Dive Makeup",
+		TrayTooltip:           "Dive Makeup",
+		TrayShowLiveBar:       "显示悬浮条",
+		TrayHideLiveBar:       "隐藏悬浮条",
+		TrayStartLive:         "开始实时教学",
+		TrayTogglePTT:         "切换语音输入",
+		TrayInterrupt:         "打断当前回答",
+		TrayStopSession:       "结束会话",
+		TrayOpenSettings:      "控制中心…",
+		TrayOpenOnboarding:    "使用引导…",
+		TrayOpenReplay:        "任务回放…",
+		TrayOpenAbout:         "关于 Dive Makeup…",
+		TrayQuit:              "退出 Dive Makeup",
+		ErrWorkspaceID:        "工作区 ID 仅支持字母、数字与短横线，或留空使用默认服务。",
+		ErrQwenRegion:         "所选区域暂不支持当前实时模型，请选择「中国内地」或「国际 / 新加坡」。",
+		ErrPlainHTTP:          "远程接口必须使用 https://；仅本机 Ollama/LM Studio (127.0.0.1/localhost) 允许 http://。",
+		ErrClefAccountID:      "请填写有效的 32 位十六进制 Cloudflare Account ID。",
+		ErrInvalidBaseURL:     "请输入合法的接口地址 (Base URL)。",
+		ErrInvalidModelID:     "请输入有效的模型版本 ID。",
+		ErrSecretMissing:      "请先输入或保存 API 密钥后再测试。",
+		ErrAuthFailed:         "鉴权失败 (401/403)，请检查 API 密钥与权限。",
+		ErrEndpointNotFound:   "接口地址或模型不存在 (404)，请核对 Base URL 与模型 ID。",
+		ErrRateLimited:        "上游限流或额度不足 (429)，请稍后再试。",
+		ErrTogglePTTBounds:    "单次语音上限需在 5 到 120 秒之间。",
+		ErrSessionMinBounds:   "最长会话时长需在 1 到 480 分钟之间。",
+		ErrSoftCostExceeds:    "提醒阈值不能高于费用上限。",
+		ErrKeychainLocked:     "系统凭据库已锁定或不可用，请解锁钥匙串后重试。",
+		ErrNetworkUnreachable: "网络不可达或 TLS 握手失败，请检查地址与网络连接。",
+		ErrProbeTimeout:       "连接测试超时，请检查网络或服务响应。",
+		ErrGenericSettings:    "配置校验或连通性检查失败，请核对参数后重试。",
 	}
 }

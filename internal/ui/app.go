@@ -1204,10 +1204,12 @@ func (a *DesktopApp) Run() error {
 			locs = append(locs, detectEnvLocales()...)
 			return locs
 		}
-		// Immediately sync UI language to OS preferred language when user selected "Follow System".
-		if !a.opts.SmokeExit && !a.opts.LangExplicit {
-			pref := NormalizeLanguagePref(a.Core.Config().UI.Language)
-			if pref == LangSystem {
+		// Immediately sync UI language to OS preferred language whenever effective preference is "system"
+		// (either persisted "system" when no -lang override, OR explicit "-lang system"; Astra R11/P3-1).
+		if !a.opts.SmokeExit {
+			followSystem := (!a.opts.LangExplicit && NormalizeLanguagePref(a.Core.Config().UI.Language) == LangSystem) ||
+				(a.opts.LangExplicit && a.opts.Lang == LangSystem)
+			if followSystem {
 				osLang := ResolveSystemLanguage(queryOSLocales()...)
 				a.LiveBar.Lang.Set(osLang)
 				a.LiveBar.StatusText.Set(a.LiveBar.effectiveStatusText(osLang, a.LiveBar.Phase.Get()))

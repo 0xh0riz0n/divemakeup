@@ -122,9 +122,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_gates.sh
 
 # 本地构建可复现桌面安装包
-VERSION=0.2.5 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.2.5 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.2.5 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.2.6 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.2.6 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.2.6 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>

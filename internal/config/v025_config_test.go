@@ -124,7 +124,7 @@ func TestV025OpenAIAndCustomProviderValidation(t *testing.T) {
 	cfgDP := DefaultConfig()
 	cfgDP.Decision.Strategy = DecisionStrategyHybrid
 	cfgDP.Decision.Backend = DecisionBackendClef
-	cfgDP.Decision.ClefAccountID = "acct_12345"
+	cfgDP.Decision.ClefAccountID = "d21ea03ded5500cc6d6bb84f8f27b7d0"
 	cfgDP.Decision.ClefModel = "@cf/cloudflare/clef-2"
 	cfgDP.Planner.Enabled = true
 	cfgDP.Planner.Protocol = CustomProtocolOpenAI
@@ -134,16 +134,37 @@ func TestV025OpenAIAndCustomProviderValidation(t *testing.T) {
 		t.Fatalf("valid decision+planner config failed: %v", err)
 	}
 
-	// Reject bad Clef Account ID (path traversal) & non-loopback HTTP planner URL.
-	badClef := cfgDP.Clone()
-	badClef.Decision.ClefAccountID = "../evil"
-	if err := badClef.Validate(); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("expected ErrInvalidConfig for bad clef_account_id, got %v", err)
+	// Reject non-32-hex Clef Account ID (Astra R10), empty Account ID when Clef active, unsupported Clef model, and non-loopback HTTP planner URL.
+	for _, badID := range []string{"../evil", "acct_12345", "", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"} {
+		badClef := cfgDP.Clone()
+		badClef.Decision.ClefAccountID = badID
+		if err := badClef.Validate(); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("R10: expected ErrInvalidConfig for clef_account_id=%q, got %v", badID, err)
+		}
+	}
+	badClefModel := cfgDP.Clone()
+	badClefModel.Decision.ClefModel = "@cf/cloudflare/unknown"
+	if err := badClefModel.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("R10: expected ErrInvalidConfig for disallowed clef_model, got %v", err)
 	}
 	badPlan := cfgDP.Clone()
 	badPlan.Planner.BaseURL = "http://api.deepseek.com/v1"
 	if err := badPlan.Validate(); !errors.Is(err, ErrDisallowedEndpoint) {
 		t.Fatalf("expected ErrDisallowedEndpoint for remote http planner, got %v", err)
+	}
+
+	// R12: BCP-47 full script tags accepted consistently across config and UI layers.
+	for _, bcp := range []string{"zh-Hant-TW", "zh-Hans-CN", "zh-HK", "en-AU", "fr-CA", "es-AR"} {
+		c := DefaultConfig()
+		c.UI.Language = bcp
+		if err := c.Validate(); err != nil {
+			t.Fatalf("R12: expected BCP-47 language %q valid in config.Validate, got %v", bcp, err)
+		}
+	}
+	badLang := DefaultConfig()
+	badLang.UI.Language = "pt-BR"
+	if err := badLang.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("R12: expected unsupported language pt-BR rejected, got %v", err)
 	}
 
 	// SessionPolicy detects decision_model and planner_model changes cleanly.

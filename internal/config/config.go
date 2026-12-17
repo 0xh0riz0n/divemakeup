@@ -373,6 +373,17 @@ func (c Config) Validate() error {
 	if err := validateShortIdentifier("decision.clef_model", c.Decision.ClefModel, maxModelNameLen, false); err != nil {
 		return err
 	}
+	clefActive := c.Decision.EffectiveStrategy() != DecisionStrategyLocalOnly && c.Decision.EffectiveBackend() == DecisionBackendClef
+	if clefActive {
+		if strings.TrimSpace(c.Decision.ClefAccountID) == "" {
+			return fmt.Errorf("%w: decision.clef_account_id is required when Cloudflare Clef is enabled", ErrInvalidConfig)
+		}
+		switch c.Decision.ActiveModel() {
+		case DefaultDecisionClefModel, "@cf/cloudflare/clef-2":
+		default:
+			return fmt.Errorf("%w: unsupported decision.clef_model %q", ErrInvalidConfig, c.Decision.ActiveModel())
+		}
+	}
 	if id := strings.TrimSpace(c.Decision.ClefAccountID); id != "" {
 		if err := validateClefAccountID(id); err != nil {
 			return err
@@ -480,28 +491,31 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// NormalizeLanguageCode normalizes a persisted UI.Language preference into its canonical
-// token ("system", "zh", "en", "zh-TW", "ja", "de", "ko", "es", "fr") or returns "" if invalid.
+// NormalizeLanguageCode normalizes a persisted or BCP-47 UI.Language preference into its canonical
+// token ("system", "zh", "en", "zh-TW", "ja", "de", "ko", "es", "fr") or returns "" if unsupported (Astra R12).
 func NormalizeLanguageCode(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "_", "-")))
-	switch s {
-	case "", "system", "auto":
+	if idx := strings.IndexAny(s, ".@"); idx >= 0 {
+		s = s[:idx]
+	}
+	switch {
+	case s == "" || s == "system" || s == "auto":
 		return "system"
-	case "zh", "zh-cn", "zh-hans", "zh-sg":
-		return "zh"
-	case "zh-tw", "zh-hk", "zh-mo", "zh-hant":
+	case s == "zh-tw" || s == "zh-hk" || s == "zh-mo" || strings.HasPrefix(s, "zh-hant"):
 		return "zh-TW"
-	case "en", "en-us", "en-gb":
+	case s == "zh" || s == "zh-cn" || s == "zh-sg" || strings.HasPrefix(s, "zh-hans") || strings.HasPrefix(s, "zh-"):
+		return "zh"
+	case s == "en" || strings.HasPrefix(s, "en-"):
 		return "en"
-	case "ja", "ja-jp":
+	case s == "ja" || strings.HasPrefix(s, "ja-"):
 		return "ja"
-	case "de", "de-de", "de-at", "de-ch":
+	case s == "de" || strings.HasPrefix(s, "de-"):
 		return "de"
-	case "ko", "ko-kr":
+	case s == "ko" || strings.HasPrefix(s, "ko-"):
 		return "ko"
-	case "es", "es-es", "es-mx", "es-419":
+	case s == "es" || strings.HasPrefix(s, "es-"):
 		return "es"
-	case "fr", "fr-fr", "fr-ca":
+	case s == "fr" || strings.HasPrefix(s, "fr-"):
 		return "fr"
 	default:
 		return ""
@@ -626,15 +640,18 @@ func (p PlannerConfig) KeyOptional() bool {
 	return IsLoopbackEndpoint(p.BaseURL)
 }
 
+// validateClefAccountID enforces Cloudflare's canonical 32-hex Account ID format,
+// matching decision.NewClefDecisionEngine so invalid IDs fail at save time rather than
+// silently degrading to L0 at runtime (Astra R10).
 func validateClefAccountID(id string) error {
-	if len(id) > 64 {
-		return fmt.Errorf("%w: decision.clef_account_id exceeds 64 bytes", ErrInvalidConfig)
+	if len(id) != 32 {
+		return fmt.Errorf("%w: decision.clef_account_id must be a 32-character hex Cloudflare Account ID", ErrInvalidConfig)
 	}
 	for i := 0; i < len(id); i++ {
 		ch := id[i]
-		ok := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'
+		ok := (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || (ch >= '0' && ch <= '9')
 		if !ok {
-			return fmt.Errorf("%w: decision.clef_account_id contains invalid characters", ErrInvalidConfig)
+			return fmt.Errorf("%w: decision.clef_account_id must contain only hexadecimal characters", ErrInvalidConfig)
 		}
 	}
 	return nil
