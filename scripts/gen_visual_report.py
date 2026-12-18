@@ -168,6 +168,36 @@ def scan_text_for_secrets(text: str, extra_secrets: list[tuple[str, str]]) -> li
     return sorted(set(findings))
 
 
+def _iter_json_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str):
+                yield k
+            yield from _iter_json_strings(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from _iter_json_strings(item)
+
+
+def scan_deliverable_for_secrets(
+    fname: str, content: str, extra_secrets: list[tuple[str, str]]
+) -> list[str]:
+    """Scan a rendered report deliverable, also decoding HTML entities / JSON strings so escaped secrets cannot evade matching."""
+    hits = set(scan_text_for_secrets(content, extra_secrets))
+    if fname.endswith(".html"):
+        hits.update(scan_text_for_secrets(html.unescape(content), extra_secrets))
+    elif fname.endswith(".json"):
+        try:
+            parsed = json.loads(content)
+            for s in _iter_json_strings(parsed):
+                hits.update(scan_text_for_secrets(s, extra_secrets))
+        except Exception:
+            pass
+    return sorted(hits)
+
+
 def git_commit() -> str:
     try:
         return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
@@ -300,6 +330,7 @@ function filterEv(ev){{document.querySelectorAll('.card').forEach(el=>{{el.style
 
 
 def generate_markdown(cases: list[dict], summary: dict, sec_scan: dict) -> str:
+    sec_status = "PASS (0 leaks)" if sec_scan["passed"] else f"FAIL ({len(sec_scan['violations'])} violations)"
     lines = [
         f"# Dive Makeup 全功能测试与逐项页面截屏总报告（`{summary['run_id']}`）",
         "",
@@ -307,7 +338,7 @@ def generate_markdown(cases: list[dict], summary: dict, sec_scan: dict) -> str:
         f"- **生成时间（UTC）**：`{summary['generated_at_utc']}`",
         f"- **总计用例**：`{summary['passed_cases']} / {summary['total_cases']}` PASS（Failed: `{summary['failed_cases']}`, Skipped: `{summary['skipped_cases']}`）",
         f"- **总计截屏 PNG**：`{summary['total_screenshots']}` 张",
-        f"- **Artifact Security Gate (`TC-O07`)**：`{'PASS (0 leaks)' if sec_scan['passed'] else 'FAIL'}`（扫描文件数：`{sec_scan['files_scanned']}`）",
+        f"- **Artifact Security Gate (`TC-O07`)**：`{sec_status}`（扫描文件数：`{sec_scan['files_scanned']}`）",
         "",
         "## 证据类型分层覆盖率（诚实统计，不混同真实 UI 截图与诊断卡）",
         "",
@@ -334,7 +365,54 @@ def generate_markdown(cases: list[dict], summary: dict, sec_scan: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main() -> int:
+def build_o07_case(sec_scan: dict, shots_dir: Path) -> dict:
+    files_scanned = int(sec_scan.get("files_scanned", 0))
+    violations = sec_scan.get("violations", [])
+    passed = bool(sec_scan.get("passed", False))
+    if passed:
+        assertions = [
+            f"Scanned {files_scanned} artifacts (case JSONs, PNG metadata chunks, and rendered deliverables)",
+            "Zero canary tokens (sk-canary-*, canary-nonce-*) detected",
+            "Zero real API key regexes or live env secret values detected",
+        ]
+        diag_lines = [
+            f"Files scanned: {files_scanned}",
+            "Violations: 0",
+            "Scanned targets: cases/*.json, screenshots/*.png (tEXt/iTXt/zTXt), results.json, manifest.json, REPORT.md, index.html",
+        ]
+    else:
+        assertions = [
+            f"Scanned {files_scanned} artifacts (case JSONs, PNG metadata chunks, and rendered deliverables)",
+            f"FAILED: detected {len(violations)} secret/canary violation(s) — zero raw secret values logged",
+        ]
+        diag_lines = [
+            f"Files scanned: {files_scanned}",
+            f"Violations: {len(violations)}",
+        ]
+        for v in violations[:6]:
+            cats = ", ".join(str(cat) for cat in v.get("categories", []))
+            diag_lines.append(f"Violation: file={v.get('file', 'unknown')} categories=[{cats}]")
+
+    o07_case = {
+        "case_id": "TC-O07",
+        "domain": "O",
+        "title": "Artifact Security Gate（全量 JSON / HTML / MD / PNG 元数据零 Canary 与零密钥扫描）",
+        "status": "PASS" if passed else "FAIL",
+        "platform": "cross-artifact-gate",
+        "evidence_kind": "diagnostic_card",
+        "assert_kind": "semantic",
+        "duration_ms": 12.0,
+        "assertions": assertions,
+        "diagnostic_lines": diag_lines,
+        "screenshots": [],
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    o07_shot = render_diagnostic_card(o07_case, shots_dir / "O07_artifact_security_gate.png")
+    o07_case["screenshots"] = [o07_shot]
+    return o07_case
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--run-id", default="")
@@ -345,7 +423,7 @@ def main() -> int:
         help="Expected case profile(s) from manifest: none, offline, offline+live, full, or comma-separated profile names",
     )
     ap.add_argument("--secret-env-names", default="QWENAI_DIVE_KEY,google_api_key1,cf_api_key1,opencode_key,DIVEMAKEUP_LIVE_QWEN_API_KEY,DIVEMAKEUP_LIVE_GEMINI_API_KEY,DIVEMAKEUP_LIVE_CF_API_KEY,DIVEMAKEUP_LIVE_OPENCODE_KEY,DIVECYOU_LIVE_QWEN_API_KEY,DIVECYOU_LIVE_GEMINI_API_KEY")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     run_dir = Path(args.run_dir).resolve()
     cases_dir = run_dir / "cases"
@@ -413,36 +491,10 @@ def main() -> int:
 
     sec_scan = {
         "passed": len(violations) == 0,
-        "files_scanned": files_scanned,
+        "files_scanned": files_scanned + 4,  # includes index.html, REPORT.md, results.json, manifest.json
         "violations": violations,
         "scanned_at_utc": datetime.now(timezone.utc).isoformat(),
     }
-
-    o07_case = {
-        "case_id": "TC-O07",
-        "domain": "O",
-        "title": "Artifact Security Gate（全量 JSON / HTML / MD / PNG 元数据零 Canary 与零密钥扫描）",
-        "status": "PASS" if sec_scan["passed"] else "FAIL",
-        "platform": "cross-artifact-gate",
-        "evidence_kind": "diagnostic_card",
-        "assert_kind": "semantic",
-        "duration_ms": 12.0,
-        "assertions": [
-            f"Scanned {files_scanned} case JSONs and PNG metadata chunks",
-            "Zero canary tokens (sk-canary-*, canary-nonce-*) detected",
-            "Zero real API key regexes or live env secret values detected",
-        ],
-        "diagnostic_lines": [
-            f"Files scanned: {files_scanned}",
-            f"Violations: {len(violations)}",
-            "Scanned targets: cases/*.json, screenshots/*.png (tEXt/iTXt/zTXt), results.json, manifest.json, REPORT.md, index.html",
-        ],
-        "screenshots": [],
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-    }
-    o07_shot = render_diagnostic_card(o07_case, shots_dir / "O07_artifact_security_gate.png")
-    o07_case["screenshots"] = [o07_shot]
-    cases.append(o07_case)
 
     # Anti-omission gate: verify EVERY expected case for the selected profile actually produced a PASS record!
     expected_ids: list[str] = []
@@ -471,8 +523,9 @@ def main() -> int:
                     seen_exp.add(cid)
                     expected_ids.append(cid)
 
-    present_map = {str(c.get("case_id", "")): c for c in cases}
-    missing_ids = [cid for cid in expected_ids if cid not in present_map]
+    # TC-O07 is synthesized by this generator, so treat it as present during missing-case detection.
+    present_ids = {str(c.get("case_id", "")) for c in cases} | {"TC-O07"}
+    missing_ids = [cid for cid in expected_ids if cid not in present_ids]
     for cid in missing_ids:
         dom = cid[3:4] if cid.startswith("TC-") and len(cid) >= 4 else "Z"
         cases.append(
@@ -490,7 +543,6 @@ def main() -> int:
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             }
         )
-    cases.sort(key=sort_key)
 
     expected_check = {
         "profile": args.profile,
@@ -501,49 +553,68 @@ def main() -> int:
         "passed": len(missing_ids) == 0,
     }
 
-    by_ev = Counter(str(c.get("evidence_kind", "unknown")) for c in cases)
-    by_status = Counter(str(c.get("status", "UNKNOWN")).upper() for c in cases)
-    total_shots = sum(len(c.get("screenshots", [])) for c in cases)
+    commit = git_commit()
+    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    summary = {
-        "run_id": run_id,
-        "git_commit": git_commit(),
-        "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "total_cases": len(cases),
-        "passed_cases": by_status["PASS"],
-        "failed_cases": by_status["FAIL"] + by_status["ERROR"],
-        "skipped_cases": by_status["SKIP"] + by_status["NOT_RUN"] + by_status["BLOCKED"],
-        "total_screenshots": total_shots,
-        "by_evidence_kind": dict(by_ev),
-        "expected_manifest_check": expected_check,
-    }
+    def render_deliverables() -> tuple[dict, str, str, str, str]:
+        nonlocal cases
+        o07_case = build_o07_case(sec_scan, shots_dir)
+        cases = [c for c in cases if c.get("case_id") != "TC-O07"]
+        cases.append(o07_case)
+        cases.sort(key=sort_key)
 
-    html_doc = generate_html(run_dir, cases, summary, sec_scan)
-    md_doc = generate_markdown(cases, summary, sec_scan)
-    results_json = json.dumps({"summary": summary, "cases": cases}, indent=2, ensure_ascii=False)
-    manifest_json = json.dumps(
-        {
+        by_ev = Counter(str(c.get("evidence_kind", "unknown")) for c in cases)
+        by_status = Counter(str(c.get("status", "UNKNOWN")).upper() for c in cases)
+        total_shots = sum(len(c.get("screenshots", [])) for c in cases)
+
+        summary_obj = {
             "run_id": run_id,
-            "git_commit": summary["git_commit"],
-            "generated_at_utc": summary["generated_at_utc"],
-            "summary": summary,
-            "security_gate_passed": sec_scan["passed"],
-        },
-        indent=2,
-        ensure_ascii=False,
-    )
+            "git_commit": commit,
+            "generated_at_utc": generated_at,
+            "total_cases": len(cases),
+            "passed_cases": by_status["PASS"],
+            "failed_cases": by_status["FAIL"] + by_status["ERROR"],
+            "skipped_cases": by_status["SKIP"] + by_status["NOT_RUN"] + by_status["BLOCKED"],
+            "total_screenshots": total_shots,
+            "by_evidence_kind": dict(by_ev),
+            "expected_manifest_check": expected_check,
+        }
 
-    # Final post-render security scan over final report deliverables!
+        html_text = generate_html(run_dir, cases, summary_obj, sec_scan)
+        md_text = generate_markdown(cases, summary_obj, sec_scan)
+        results_text = json.dumps({"summary": summary_obj, "cases": cases}, indent=2, ensure_ascii=False)
+        manifest_text = json.dumps(
+            {
+                "run_id": run_id,
+                "git_commit": summary_obj["git_commit"],
+                "generated_at_utc": summary_obj["generated_at_utc"],
+                "summary": summary_obj,
+                "security_gate_passed": sec_scan["passed"],
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        return summary_obj, html_text, md_text, results_text, manifest_text
+
+    summary, html_doc, md_doc, results_json, manifest_json = render_deliverables()
+
+    # Final post-render security scan over final report deliverables (including HTML-unescaped & JSON-decoded content)!
+    post_violations: list[dict] = []
     for fname, content in [
         ("index.html", html_doc),
         ("REPORT.md", md_doc),
         ("results.json", results_json),
         ("manifest.json", manifest_json),
     ]:
-        hits = scan_text_for_secrets(content, extra_secrets)
+        hits = scan_deliverable_for_secrets(fname, content, extra_secrets)
         if hits:
-            sec_scan["passed"] = False
-            sec_scan["violations"].append({"file": fname, "categories": hits})
+            post_violations.append({"file": fname, "categories": hits})
+
+    if post_violations:
+        sec_scan["passed"] = False
+        sec_scan["violations"].extend(post_violations)
+        # Re-render O07 card, summary, and all deliverables once so zero artifacts report stale PASS.
+        summary, html_doc, md_doc, results_json, manifest_json = render_deliverables()
 
     (run_dir / "security-scan.json").write_text(json.dumps(sec_scan, indent=2), encoding="utf-8")
     (run_dir / "results.json").write_text(results_json, encoding="utf-8")
@@ -554,7 +625,7 @@ def main() -> int:
     all_ok = sec_scan["passed"] and summary["failed_cases"] == 0 and expected_check["passed"]
     print(
         f"VISUAL_REPORT_{'OK' if all_ok else 'FAIL'}: cases={summary['passed_cases']}/{summary['total_cases']} "
-        f"pngs={total_shots} security_passed={sec_scan['passed']} "
+        f"pngs={summary['total_screenshots']} security_passed={sec_scan['passed']} "
         f"manifest_passed={expected_check['passed']} missing={len(missing_ids)} out={run_dir}"
     )
     return 0 if all_ok else 1

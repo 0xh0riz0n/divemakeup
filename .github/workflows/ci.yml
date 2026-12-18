@@ -62,8 +62,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm python3-pil
 
-      - name: Run offline visual test suite & anti-omission report
+      - name: Run visual report unit tests, offline visual suite & anti-omission report
         run: |
+          python3 -m unittest -v scripts/test_gen_visual_report.py
           GO_BIN="$(command -v go)"
           export GO_BIN
           SKIP_GATES_IN_VISUAL=1 RUN_ID="ci-offline" OUT_DIR="dist-visual/ci-offline" \
