@@ -116,7 +116,7 @@ func InferAnnotationFromMap(raw map[string]any) (AnnotationCommand, error) {
 		}
 	case AnnotPolyline:
 		cmd.Points = pts
-	case AnnotLabel:
+	case AnnotLabel, AnnotPointer:
 		if len(pts) > 0 {
 			cmd.Points = pts[:1]
 		} else if hasX && hasY {
@@ -169,6 +169,17 @@ func ComputeAnnotationBBox(cmd AnnotationCommand) domain.Rect {
 		c := cmd.Points[0]
 		r := math.Abs(cmd.Radius) + strokeSafetyPadPx
 		return domain.Rect{X: c.X - r, Y: c.Y - r, Width: 2 * r, Height: 2 * r}
+	case AnnotPointer:
+		if len(cmd.Points) == 0 || !cmd.Points[0].Valid() {
+			return domain.Rect{}
+		}
+		p := cmd.Points[0]
+		return domain.Rect{
+			X:      p.X - strokeSafetyPadPx,
+			Y:      p.Y - strokeSafetyPadPx,
+			Width:  28 + 2*strokeSafetyPadPx,
+			Height: 32 + 2*strokeSafetyPadPx,
+		}
 	case AnnotLabel:
 		if len(cmd.Points) == 0 || !cmd.Points[0].Valid() {
 			return domain.Rect{}

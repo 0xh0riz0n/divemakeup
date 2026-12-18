@@ -43,6 +43,7 @@ type SentFrameRecord struct {
 	TargetRevision  uint64
 	CapturedAt      time.Time
 	Layout          domain.CompositionLayout
+	SensitiveRects  []domain.Rect
 }
 
 // SentFrameRegistry keeps a bounded FIFO table of immutable sent-frame geometries plus a separate
@@ -95,6 +96,7 @@ func validateRecordInput(turnID string, snap domain.ObservationSnapshot) (SentFr
 		TargetRevision:  snap.TargetRevision,
 		CapturedAt:      snap.CapturedAt,
 		Layout:          cloneLayout(snap.Layout),
+		SensitiveRects:  slices.Clone(snap.SensitiveRects),
 	}, nil
 }
 

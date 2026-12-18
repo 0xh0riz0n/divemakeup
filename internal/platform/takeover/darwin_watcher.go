@@ -222,9 +222,27 @@ func darwinEventTapThunk(_ uintptr, evType uint32, event uintptr, userInfo uintp
 		tag := uint64(st.syms.cgEventGetIntegerValueField(event, kCGEventSourceUserData))
 		st.emit(rawInputEvent{kind: rawMouseWheel, sourceTag: tag, detail: "darwin physical scroll wheel"})
 
-	case kCGEventMouseMoved, kCGEventLeftMouseDragged:
+	case kCGEventMouseMoved:
 		tag := uint64(st.syms.cgEventGetIntegerValueField(event, kCGEventSourceUserData))
-		st.emit(rawInputEvent{kind: rawPointerMove, sourceTag: tag, detail: "darwin physical pointer movement"})
+		pt := st.syms.cgEventGetLocation(event)
+		st.emit(rawInputEvent{
+			kind:      rawPointerMove,
+			sourceTag: tag,
+			hasPoint:  true,
+			point:     domain.Point{X: pt.X, Y: pt.Y},
+			detail:    "darwin physical pointer movement",
+		})
+
+	case kCGEventLeftMouseDragged:
+		tag := uint64(st.syms.cgEventGetIntegerValueField(event, kCGEventSourceUserData))
+		pt := st.syms.cgEventGetLocation(event)
+		st.emit(rawInputEvent{
+			kind:      rawMouseDrag,
+			sourceTag: tag,
+			hasPoint:  true,
+			point:     domain.Point{X: pt.X, Y: pt.Y},
+			detail:    "darwin physical mouse drag",
+		})
 	}
 	return event
 }

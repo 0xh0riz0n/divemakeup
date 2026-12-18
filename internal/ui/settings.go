@@ -143,6 +143,7 @@ type SettingsState struct {
 	PlannerConnText      *ui.Signal[string]
 	PlannerConnError     *ui.Signal[bool]
 	V030                 *V030ModelSection
+	V041                 *V041ControlSection
 	Displays             *ui.Signal[*[]DisplayChoice]
 	ShareConfig          *ui.Signal[*config.ShareConfig]
 	MicEnabled           *ui.Signal[bool]
@@ -298,6 +299,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		PlannerConnText:         ui.NewSignal(""),
 		PlannerConnError:        ui.NewSignal(false),
 		V030:                    NewV030ModelSection(cfg),
+		V041:                    NewV041ControlSection(cfg),
 		Displays:                ui.NewSignal(&dispCopy),
 		ShareConfig:             ui.NewSignal(&shareCopy),
 		MicEnabled:              ui.NewSignal(cfg.Audio.MicEnabled),
@@ -603,6 +605,9 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 	if st.V030 != nil {
 		st.V030.SyncFromConfig(clean)
 	}
+	if st.V041 != nil {
+		st.V041.SyncFromConfig(clean)
+	}
 	st.setPlannerConnResult("", false)
 	shareCopy := clean.Share
 	st.ShareConfig.Set(&shareCopy)
@@ -896,6 +901,9 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	}
 	if st.V030 != nil {
 		st.V030.ApplyToConfig(&cfg)
+	}
+	if st.V041 != nil {
+		st.V041.ApplyToConfig(&cfg)
 	}
 
 	share := st.currentShareConfig()
@@ -1401,7 +1409,7 @@ func RenderSettings(state *SettingsState) {
 						case TabPracticeReplay:
 							renderPracticeReplayTab(state, lang, c)
 						case TabAbout:
-							renderAboutTab(c, reduceFn, openURL)
+							renderAboutTab(ctx, state, c, reduceFn, openURL)
 						}
 					})
 				})
@@ -1589,12 +1597,10 @@ func renderGeneralTab(state *SettingsState, c Copy) {
 		})
 	})
 
-	// Global Shortcuts Card
+	// Global Shortcuts Card (MyGo beta.14 interactive ShortcutRecorder + conflict guard)
 	ui.Text(c.SettingsShortcutsSec).Style(styleSectionTitle)
 	ui.Column().Style(styleCard).Children(func() {
-		renderShortcutRow(c.ShortcutVoiceLabel, []string{"Cmd / Ctrl", "Shift", "Space"})
-		renderGlacierDivider()
-		renderShortcutRow(c.ShortcutStopLabel, []string{"Cmd / Ctrl", "Alt", "Shift", "E"})
+		renderInteractiveShortcutsCard(state, c)
 	})
 }
 
@@ -2587,7 +2593,7 @@ func renderRealtimeModelSubTab(ctx *ui.Context, state *SettingsState, c Copy) {
 	})
 }
 
-func renderAboutTab(c Copy, reduceFn func() bool, openURL func(string)) {
+func renderAboutTab(ctx *ui.Context, state *SettingsState, c Copy, reduceFn func() bool, openURL func(string)) {
 	ui.Text(c.NavAbout).Style(stylePageTitle)
 
 	// Brand Hero Card
@@ -2653,6 +2659,9 @@ func renderAboutTab(c Copy, reduceFn func() bool, openURL func(string)) {
 			})
 		})
 	})
+
+	// Opt-In Software Updates Card
+	renderAboutUpdateCard(ctx, state, openURL)
 
 	// Clean-Room & Security Notice
 	ui.Row().Style(styleCard, s.Align(s.Center), s.Gap(12)).Children(func() {

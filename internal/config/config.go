@@ -273,13 +273,32 @@ type BudgetConfig struct {
 	HardCostLimitUSD   float64 `json:"hard_cost_limit_usd"`
 }
 
-// UIConfig holds non-sensitive interface preferences and TCC restart resume flags.
+// UIConfig holds non-sensitive interface preferences, global hotkey bindings, and TCC restart flags.
 type UIConfig struct {
-	Language            string `json:"language"`
-	Theme               string `json:"theme,omitempty"` // "light" (default), "dark", or "system"
-	ReduceMotion        bool   `json:"reduce_motion"`
-	OnboardingCompleted bool   `json:"onboarding_completed"`
-	PendingTCCRestart   bool   `json:"pending_tcc_restart"`
+	Language              string `json:"language"`
+	Theme                 string `json:"theme,omitempty"` // "light" (default), "dark", or "system"
+	ReduceMotion          bool   `json:"reduce_motion"`
+	OnboardingCompleted   bool   `json:"onboarding_completed"`
+	PendingTCCRestart     bool   `json:"pending_tcc_restart"`
+	TogglePTTHotkey       string `json:"toggle_ptt_hotkey,omitempty"`
+	EmergencyStopHotkey   string `json:"emergency_stop_hotkey,omitempty"`
+	GentleMouseDeadZonePx int    `json:"gentle_mouse_dead_zone_px,omitempty"`
+}
+
+// EffectiveTogglePTTHotkey returns the configured voice hotkey or DefaultTogglePTTHotkey.
+func (u UIConfig) EffectiveTogglePTTHotkey() string {
+	if s := strings.TrimSpace(u.TogglePTTHotkey); s != "" {
+		return s
+	}
+	return DefaultTogglePTTHotkey
+}
+
+// EffectiveEmergencyStopHotkey returns the configured emergency stop hotkey or DefaultEmergencyStopHotkey.
+func (u UIConfig) EffectiveEmergencyStopHotkey() string {
+	if s := strings.TrimSpace(u.EmergencyStopHotkey); s != "" {
+		return s
+	}
+	return DefaultEmergencyStopHotkey
 }
 
 // ProviderConfig selects the cloud, custom, or local sandbox simulator backend without ever storing raw API keys.
@@ -655,6 +674,12 @@ func (c Config) Validate() error {
 	case "", "light", "dark", "system":
 	default:
 		return fmt.Errorf("%w: unsupported theme %q", ErrInvalidConfig, c.UI.Theme)
+	}
+	if err := ValidateHotkeyPair(c.UI.TogglePTTHotkey, c.UI.EmergencyStopHotkey); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	if c.UI.GentleMouseDeadZonePx < 0 || c.UI.GentleMouseDeadZonePx > MaxGentleMouseDeadZonePx {
+		return fmt.Errorf("%w: gentle_mouse_dead_zone_px must be in [0, %d]", ErrInvalidConfig, MaxGentleMouseDeadZonePx)
 	}
 
 	if err := c.validateV030Extensions(); err != nil {

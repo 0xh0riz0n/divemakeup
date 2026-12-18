@@ -1315,9 +1315,15 @@ func (a *DesktopApp) Run() error {
 		applyWindowContentProtection(settingsWin)
 		settingsWin.OnHide(func() {
 			a.settingsVisible.Store(false)
+			if a.Settings != nil && a.Settings.V041 != nil {
+				a.Settings.V041.CancelPendingUpdateCheck()
+			}
 		})
 		settingsWin.OnClose(func(e *mygo.CloseEvent) {
 			a.settingsVisible.Store(false)
+			if a.Settings != nil && a.Settings.V041 != nil {
+				a.Settings.V041.CancelPendingUpdateCheck()
+			}
 			a.Settings.ClearDraft()
 			if quitting.Load() {
 				return
@@ -2189,6 +2195,9 @@ func (a *DesktopApp) Run() error {
 		a.Settings.OnClose = func() {
 			a.settingsVisible.Store(false)
 			a.Settings.ClearDraft()
+			if a.Settings.V041 != nil {
+				a.Settings.V041.CancelPendingUpdateCheck()
+			}
 			settingsWin.Hide()
 		}
 
@@ -2274,20 +2283,153 @@ func (a *DesktopApp) Run() error {
 			liveWin.Show()
 		}
 
+		var (
+			shortcutMu      sync.Mutex
+			activePTTAcc    string
+			activeStopAcc   string
+			recordingDepth  int
+			pausedForRecord bool
+		)
+		runEmergencyStop := func() {
+			a.Core.StopSession(control.StopSourceGlobalHotkey, "global emergency stop shortcut")
+			a.propagateEmergencyStop("Global Emergency Stop Shortcut")
+		}
+		// Pause OS global shortcuts while ui.ShortcutRecorder is actively capturing keys (Pi Shard 3 P1-2).
+		if a.Settings != nil && a.Settings.V041 != nil {
+			a.Settings.V041.OnShortcutRecording = func(recording bool) {
+				if a.opts.SmokeExit {
+					return
+				}
+				shortcutMu.Lock()
+				defer shortcutMu.Unlock()
+				reg := mygoShortcutRegistrar{}
+				if recording {
+					recordingDepth++
+					if !pausedForRecord {
+						if activePTTAcc != "" {
+							reg.Unregister(activePTTAcc)
+						}
+						if activeStopAcc != "" {
+							reg.Unregister(activeStopAcc)
+						}
+						pausedForRecord = true
+					}
+					return
+				}
+				if recordingDepth > 0 {
+					recordingDepth--
+				}
+				if recordingDepth == 0 && pausedForRecord {
+					if activePTTAcc != "" {
+						_ = reg.Register(activePTTAcc, runTogglePTT)
+					}
+					if activeStopAcc != "" {
+						_ = reg.Register(activeStopAcc, runEmergencyStop)
+					}
+					pausedForRecord = false
+				}
+			}
+		}
+
+		applyGlobalShortcutsOnMain := func(wantPTT, wantStop string) error {
+			if a.opts.SmokeExit {
+				return nil
+			}
+			shortcutMu.Lock()
+			defer shortcutMu.Unlock()
+			reg := mygoShortcutRegistrar{}
+			nextPTT, nextStop, err := RebindGlobalShortcutPairAtomically(
+				reg, activePTTAcc, activeStopAcc, wantPTT, wantStop, runTogglePTT, runEmergencyStop,
+			)
+			if err != nil {
+				a.Logger.Warn("failed to atomically rebind global shortcuts", "ptt", wantPTT, "stop", wantStop, "err", err)
+				iss := control.NewIssue(control.IssueHotkeyUnavailable)
+				a.LiveBar.SetIssue(&iss)
+				return err
+			}
+			activePTTAcc = nextPTT
+			activeStopAcc = nextStop
+			return nil
+		}
+
+		rollbackGlobalShortcutsOnMain := func(prevPTT, prevStop string) {
+			if a.opts.SmokeExit {
+				return
+			}
+			shortcutMu.Lock()
+			defer shortcutMu.Unlock()
+			reg := mygoShortcutRegistrar{}
+			if prevPTT == "" && activePTTAcc != "" {
+				reg.Unregister(activePTTAcc)
+				activePTTAcc = ""
+			}
+			if prevStop == "" && activeStopAcc != "" {
+				reg.Unregister(activeStopAcc)
+				activeStopAcc = ""
+			}
+			if prevPTT != "" && prevStop != "" {
+				if p, s, err := RebindGlobalShortcutPairAtomically(reg, activePTTAcc, activeStopAcc, prevPTT, prevStop, runTogglePTT, runEmergencyStop); err == nil {
+					activePTTAcc, activeStopAcc = p, s
+				}
+			} else {
+				if prevPTT != "" {
+					if p, err := RebindGlobalShortcutAtomically(reg, activePTTAcc, prevPTT, runTogglePTT); err == nil {
+						activePTTAcc = p
+					}
+				}
+				if prevStop != "" {
+					if s, err := RebindGlobalShortcutAtomically(reg, activeStopAcc, prevStop, runEmergencyStop); err == nil {
+						activeStopAcc = s
+					}
+				}
+			}
+		}
+
+		// Override OnSaveConfig cleanly so configured global shortcuts rebind transactionally BEFORE persisting,
+		// use a bounded RunOnMain wait (never deadlocking on shutdown — Pi Shard 3 P2-4), and roll back cleanly
+		// on config persistence failure even if one prior binding was empty (Codex P1-5, Pi Shard 3 P1-1).
+		baseOnSaveConfig := a.Settings.OnSaveConfig
+		a.Settings.OnSaveConfig = func(cfg config.Config) error {
+			var prevPTT, prevStop string
+			if !a.opts.SmokeExit {
+				shortcutMu.Lock()
+				prevPTT, prevStop = activePTTAcc, activeStopAcc
+				shortcutMu.Unlock()
+				errCh := make(chan error, 1)
+				mygo.RunOnMain(func() {
+					errCh <- applyGlobalShortcutsOnMain(cfg.UI.EffectiveTogglePTTHotkey(), cfg.UI.EffectiveEmergencyStopHotkey())
+				})
+				select {
+				case err := <-errCh:
+					if err != nil {
+						return err
+					}
+				case <-time.After(3 * time.Second):
+					return errors.New("timed out waiting for UI thread to rebind global shortcuts")
+				}
+			}
+			if baseOnSaveConfig != nil {
+				if err := baseOnSaveConfig(cfg); err != nil {
+					if !a.opts.SmokeExit {
+						doneCh := make(chan struct{}, 1)
+						mygo.RunOnMain(func() {
+							rollbackGlobalShortcutsOnMain(prevPTT, prevStop)
+							doneCh <- struct{}{}
+						})
+						select {
+						case <-doneCh:
+						case <-time.After(2 * time.Second):
+						}
+					}
+					return err
+				}
+			}
+			return nil
+		}
+
 		if !a.opts.SmokeExit {
-			if err := mygo.GlobalShortcut.Register(DefaultTogglePTTHotkey, runTogglePTT); err != nil {
-				a.Logger.Warn("failed to register toggle-ptt global shortcut", "acc", DefaultTogglePTTHotkey, "err", err)
-				iss := control.NewIssue(control.IssueHotkeyUnavailable)
-				a.LiveBar.SetIssue(&iss)
-			}
-			if err := mygo.GlobalShortcut.Register(DefaultEmergencyStopHotkey, func() {
-				a.Core.StopSession(control.StopSourceGlobalHotkey, "global emergency stop shortcut")
-				a.propagateEmergencyStop("Global Emergency Stop Shortcut")
-			}); err != nil {
-				a.Logger.Warn("failed to register emergency stop global shortcut", "acc", DefaultEmergencyStopHotkey, "err", err)
-				iss := control.NewIssue(control.IssueHotkeyUnavailable)
-				a.LiveBar.SetIssue(&iss)
-			}
+			initCfg := a.Core.Config()
+			_ = applyGlobalShortcutsOnMain(initCfg.UI.EffectiveTogglePTTHotkey(), initCfg.UI.EffectiveEmergencyStopHotkey())
 		}
 
 		if !a.opts.SmokeExit && (!a.Core.OnboardingState().Completed || a.opts.AfterTCCRestart) {

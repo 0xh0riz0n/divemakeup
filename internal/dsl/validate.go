@@ -234,6 +234,11 @@ func ValidateAnnotation(cmd AnnotationCommand) (AnnotationCommand, error) {
 		}
 		out.Points = slices.Clone(cmd.Points)
 		out.Text = cleanText
+	case AnnotPointer:
+		if len(cmd.Points) != 1 {
+			return AnnotationCommand{}, fmt.Errorf("%w: pointer requires exactly 1 tip point", ErrInvalidAnnotationCommand)
+		}
+		out.Points = slices.Clone(cmd.Points)
 	default:
 		// Fail-closed: any desktop write op or unknown op is strictly rejected without echoing raw op text.
 		return AnnotationCommand{}, fmt.Errorf("%w: disallowed annotation op", ErrInvalidAnnotationCommand)

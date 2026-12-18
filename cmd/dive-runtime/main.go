@@ -15,6 +15,7 @@ import (
 	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/decision"
+	"github.com/web-casa/divemakeup/internal/decision/grounding"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/dsl"
 	"github.com/web-casa/divemakeup/internal/engine/classic"
@@ -145,6 +146,7 @@ func runClassicTask(
 	configPath, ticketFile, taskID, prompt, provider, endpoint, model, apiKeyEnv, shareModeStr, displayIDsCSV string,
 	excludePID, maxSteps int,
 	approvalWait time.Duration,
+	resumeCheckpointFile string,
 ) int {
 	shareMode, err := parseShareMode(shareModeStr)
 	if err != nil {
@@ -276,6 +278,29 @@ func runClassicTask(
 		return st.MonitorHealthy && st.Epoch == expected
 	}
 
+	// Wire read-only AXSnapshotFn (including ParentTitle + Truncated propagation — Pi Shard 2 P1-1 & P2-9).
+	axRunner := observe.NewBoundedAXRunner(2, 400*time.Millisecond)
+	axSnapshotFn := func(callCtx context.Context, pid int) ([]grounding.Element, bool) {
+		snap, axErr := observe.SnapshotUIElements(callCtx, axRunner, pid)
+		if axErr != nil {
+			return nil, false
+		}
+		out := make([]grounding.Element, 0, len(snap.Elements))
+		for _, el := range snap.Elements {
+			out = append(out, grounding.Element{
+				ID:          el.ID,
+				Role:        el.Role,
+				Name:        el.Name,
+				ParentTitle: el.ParentTitle,
+				Bounds:      el.Bounds,
+				Enabled:     el.Enabled,
+				Focused:     el.Focused,
+				Sensitive:   el.Sensitive,
+			})
+		}
+		return out, snap.Truncated
+	}
+
 	eng, err := classic.NewEngine(classic.Config{
 		SessionID:            lease.SessionID,
 		PrincipalID:          ticket.PrincipalID,
@@ -290,6 +315,8 @@ func runClassicTask(
 		Steps:                &ipcStepPersistence{client: client, claimGen: claim.ClaimGen},
 		ExclusionHealthy:     obsAdapter.Healthy,
 		EpochCheck:           epochCheck,
+		GroundingMode:        string(persistedCfg.Grounding.Mode),
+		AXSnapshotFn:         axSnapshotFn,
 		// Substantive PostVerifier: checks real UI/window/digest state change, NOT timestamp-based ObservationID (Codex P1-1, ZCode P1-1).
 		PostVerifier: func(_ context.Context, before, after domain.ObservationSnapshot, _ domain.Action) (bool, string) {
 			if after.SelfPolluted {
@@ -311,7 +338,23 @@ func runClassicTask(
 		return 1
 	}
 
-	res, runErr := eng.Run(ctx, taskID, prompt, lease.Epoch)
+	var res classic.RunResult
+	var runErr error
+	if strings.TrimSpace(resumeCheckpointFile) != "" {
+		rawCP, rErr := os.ReadFile(resumeCheckpointFile)
+		if rErr != nil {
+			logger.Error("read classic checkpoint file failed", "err", rErr)
+			return 1
+		}
+		var cp classic.CheckpointState
+		if uErr := json.Unmarshal(rawCP, &cp); uErr != nil {
+			logger.Error("invalid classic checkpoint JSON", "err", uErr)
+			return 1
+		}
+		res, runErr = eng.ResumeFromCheckpoint(ctx, cp, lease.Epoch)
+	} else {
+		res, runErr = eng.Run(ctx, taskID, prompt, lease.Epoch)
+	}
 
 	// Codex P1-4: On RunPausedApproval, keep the authenticated IPC connection + write lease + heartbeat
 	// ALIVE until the approval window finishes or times out so pending challenges are NOT deleted by EOF!
@@ -374,12 +417,13 @@ func main() {
 	classicExcludePID := flag.Int("classic-exclude-pid", 0, "Optional companion GUI PID to exclude from Classic capture")
 	classicMaxSteps := flag.Int("classic-max-steps", 8, "Maximum discrete Classic Engine iterations")
 	classicApprovalWait := flag.Duration("classic-approval-wait", 45*time.Second, "Keep IPC lease alive while awaiting isolated approval decision")
+	classicResumeCheckpoint := flag.String("classic-resume-checkpoint", "", "Optional CheckpointState JSON file for fail-closed Classic Engine resume")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	if *ticketFile != "" && strings.TrimSpace(*classicPrompt) != "" {
-		os.Exit(runClassicTask(logger, *configPath, *ticketFile, *classicTaskID, *classicPrompt, *classicProvider, *classicEndpoint, *classicModel, *classicKeyEnv, *classicShareMode, *classicDisplayIDs, *classicExcludePID, *classicMaxSteps, *classicApprovalWait))
+	if *ticketFile != "" && (strings.TrimSpace(*classicPrompt) != "" || strings.TrimSpace(*classicResumeCheckpoint) != "") {
+		os.Exit(runClassicTask(logger, *configPath, *ticketFile, *classicTaskID, *classicPrompt, *classicProvider, *classicEndpoint, *classicModel, *classicKeyEnv, *classicShareMode, *classicDisplayIDs, *classicExcludePID, *classicMaxSteps, *classicApprovalWait, *classicResumeCheckpoint))
 	}
 
 	if *ticketFile != "" {

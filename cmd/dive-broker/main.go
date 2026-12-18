@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/web-casa/divemakeup/internal/broker"
+	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/executor"
 	"github.com/web-casa/divemakeup/internal/ipc"
@@ -314,13 +315,14 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 		AllowedBinDir: binDir,
 		TicketDir:     filepath.Join(filepath.Dir(socketPath), "t"),
 		BrokerConfig: broker.Config{
-			SessionID:       sessionID,
-			Epochs:          epochs,
-			Ledger:          ledger,
-			Executor:        exec,
-			Verifier:        liveVerifier,
-			Telemetry:       rec,
-			RelaxedApproval: false, // Codex P0-1: Always enforce strict interactive approval in production builds.
+			SessionID:              sessionID,
+			Epochs:                 epochs,
+			Ledger:                 ledger,
+			Executor:               exec,
+			Verifier:               liveVerifier,
+			PreDispatchSettleDelay: 35 * time.Millisecond, // Pi Shard 1 P1-1: single-capture JPEG patch verification active in production.
+			Telemetry:              rec,
+			RelaxedApproval:        false, // Codex P0-1: Always enforce strict interactive approval in production builds.
 		},
 		OnApprovalStart: func(ttl time.Duration) {
 			if watcher != nil {
@@ -387,6 +389,28 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 			}
 		},
 	})
+	// Wire opt-in bounded mouse micro-jitter dead-zone from persisted user config (default 0 = disabled, Pi Shard 3 P2-3).
+	if cfgStore, err := config.NewStore(""); err == nil {
+		if loadRes, loadErr := cfgStore.Load(); loadErr == nil && loadRes.Config.UI.GentleMouseDeadZonePx > 0 {
+			watcher.SetGentleMouseDeadZone(float64(loadRes.Config.UI.GentleMouseDeadZonePx), takeover.MaxGentleMouseDeadZoneDur)
+		}
+	}
+	// Reset dead-zone baseline/window on EVERY monotonic epoch revocation (Pi Shard 1 P2-3).
+	epochCh, unsubEpoch := epochs.Subscribe()
+	defer unsubEpoch()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-epochCh:
+				if !ok {
+					return
+				}
+				watcher.ResetDeadZoneOnEpochChange()
+			}
+		}
+	}()
 	if err := watcher.Start(ctx, func(sig ports.TakeoverSignal) {
 		timing := daemon.Broker().HandleTakeover(sig.Reason, sig.Detail)
 		logger.Info("human takeover handled",

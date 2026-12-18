@@ -25,6 +25,7 @@ const (
 
 var (
 	procEnumChildWindowsPhase2 = modUser32Phase2.NewProc("EnumChildWindows")
+	procGetParentPhase2        = modUser32Phase2.NewProc("GetParent")
 	procGetClassNameWPhase2    = modUser32Phase2.NewProc("GetClassNameW")
 	procGetWindowLongWPhase2   = modUser32Phase2.NewProc("GetWindowLongW")
 	procIsWindowEnabledPhase2  = modUser32Phase2.NewProc("IsWindowEnabled")
@@ -103,6 +104,55 @@ func SnapshotUIElements(ctx context.Context, runner *BoundedAXRunner, pid int) (
 			return snap, nil
 		}
 
+		// Read root window title via already-bound read-only GetWindowTextW and propagate
+		// ancestor sensitivity + secret-redacted ParentTitle to child controls (Codex P1-8).
+		var rootTitleBuf [128]uint16
+		_, _, _ = procGetWindowTextW.Call(targetRoot, uintptr(unsafe.Pointer(&rootTitleBuf[0])), uintptr(len(rootTitleBuf)))
+		rawRootTitle := strings.TrimSpace(windows.UTF16ToString(rootTitleBuf[:]))
+		rootSensitive := IsSensitiveAXContext("", rawRootTitle)
+		parentTitle := ""
+		if !rootSensitive {
+			parentTitle = SanitizeAXLabel(rawRootTitle)
+		}
+
+		// Walk up nearest named intermediate ancestor via read-only GetParent (capped at 8 hops)
+		// to populate container ParentTitle AND propagate intermediate sensitive containers (Pi Shard 2 P2-2).
+		resolveNearestParent := func(child uintptr) (pTitle string, ancSensitive bool) {
+			if rootSensitive {
+				return "", true
+			}
+			cur := child
+			for hop := 0; hop < 8; hop++ {
+				p, _, _ := procGetParentPhase2.Call(cur)
+				if p == 0 || p == cur {
+					break
+				}
+				var pClsBuf [128]uint16
+				pClsLen, _, _ := procGetClassNameWPhase2.Call(p, uintptr(unsafe.Pointer(&pClsBuf[0])), uintptr(len(pClsBuf)))
+				pCls := ""
+				if pClsLen > 0 {
+					pCls = windows.UTF16ToString(pClsBuf[:pClsLen])
+				}
+				var pTitleBuf [128]uint16
+				_, _, _ = procGetWindowTextW.Call(p, uintptr(unsafe.Pointer(&pTitleBuf[0])), uintptr(len(pTitleBuf)))
+				rawP := strings.TrimSpace(windows.UTF16ToString(pTitleBuf[:]))
+				if IsSensitiveAXContext(pCls, rawP) {
+					return "", true
+				}
+				if pTitle == "" && rawP != "" {
+					pTitle = SanitizeAXLabel(rawP)
+				}
+				if p == targetRoot {
+					break
+				}
+				cur = p
+			}
+			if pTitle == "" {
+				pTitle = parentTitle
+			}
+			return pTitle, false
+		}
+
 		runEnumChildWindows(targetRoot, func(child uintptr) bool {
 			if len(snap.Elements) >= winMaxChildElements {
 				snap.Truncated = true
@@ -128,20 +178,29 @@ func SnapshotUIElements(ctx context.Context, runner *BoundedAXRunner, pid int) (
 			style, _, _ := procGetWindowLongWPhase2.Call(child, winGWLStyle)
 			lowerCls := strings.ToLower(cls)
 			isEdit := strings.Contains(lowerCls, "edit") || strings.Contains(lowerCls, "richedit")
-			sensitive := (isEdit && (style&winESPassword) != 0) || strings.Contains(lowerCls, "password")
+			ancParent, ancSensitive := resolveNearestParent(child)
+			sensitive := rootSensitive || ancSensitive || (isEdit && (style&winESPassword) != 0) || strings.Contains(lowerCls, "password")
 
 			name := ""
-			// Never read text inside edit/password controls to prevent secret leakage.
+			elemParent := ""
+			// Never read text inside edit/password controls or sensitive parent containers/windows.
 			if !sensitive && !isEdit {
 				var titleBuf [128]uint16
 				_, _, _ = procGetWindowTextW.Call(child, uintptr(unsafe.Pointer(&titleBuf[0])), uintptr(len(titleBuf)))
-				name = strings.TrimSpace(windows.UTF16ToString(titleBuf[:]))
+				rawName := strings.TrimSpace(windows.UTF16ToString(titleBuf[:]))
+				if IsSensitiveAXContext(cls, rawName) {
+					sensitive = true
+				} else {
+					name = SanitizeAXLabelWithLimit(rawName, MaxAXNameRunes)
+					elemParent = ancParent
+				}
 			}
 			en, _, _ := procIsWindowEnabledPhase2.Call(child)
 			snap.Elements = append(snap.Elements, UIElement{
-				ID:   fmt.Sprintf("win-%x", uint64(child)),
-				Role: cls,
-				Name: name,
+				ID:          fmt.Sprintf("win-%x", uint64(child)),
+				Role:        cls,
+				Name:        name,
+				ParentTitle: elemParent,
 				Bounds: domain.Rect{
 					X:      float64(rc.Left),
 					Y:      float64(rc.Top),

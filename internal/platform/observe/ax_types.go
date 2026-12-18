@@ -3,10 +3,20 @@ package observe
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/web-casa/divemakeup/internal/domain"
+	"github.com/web-casa/divemakeup/internal/privacy"
+)
+
+const (
+	// MaxAXParentTitleRunes caps sanitized AX container/parent titles (Codex P1-8).
+	MaxAXParentTitleRunes = 64
+	// MaxAXNameRunes preserves full AX control names for exact grounding while bounding length (Pi Shard 2 P2-8).
+	MaxAXNameRunes = 256
 )
 
 var (
@@ -21,13 +31,68 @@ var (
 // UIElement is a strictly read-only accessibility/UIA node snapshot.
 // Password/secure fields are excluded and text values inside input fields are NEVER captured.
 type UIElement struct {
-	ID        string      `json:"id"`
-	Role      string      `json:"role"`
-	Name      string      `json:"name"`
-	Bounds    domain.Rect `json:"bounds"`
-	Enabled   bool        `json:"enabled"`
-	Focused   bool        `json:"focused"`
-	Sensitive bool        `json:"sensitive"`
+	ID          string      `json:"id"`
+	Role        string      `json:"role"`
+	Name        string      `json:"name"`
+	ParentTitle string      `json:"parent_title,omitempty"`
+	Bounds      domain.Rect `json:"bounds"`
+	Enabled     bool        `json:"enabled"`
+	Focused     bool        `json:"focused"`
+	Sensitive   bool        `json:"sensitive"`
+}
+
+// SanitizeAXLabel strips control characters, runs secret redaction BEFORE truncation, and caps
+// parent container titles to MaxAXParentTitleRunes UTF-8 runes (Codex P1-8).
+func SanitizeAXLabel(raw string) string {
+	return SanitizeAXLabelWithLimit(raw, MaxAXParentTitleRunes)
+}
+
+// SanitizeAXLabelWithLimit redacts secrets BEFORE truncating to maxRunes UTF-8 runes (Pi Shard 2 P2-8).
+func SanitizeAXLabelWithLimit(raw string, maxRunes int) string {
+	if maxRunes <= 0 {
+		maxRunes = MaxAXParentTitleRunes
+	}
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if r == '\r' || r == '\n' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.Join(strings.Fields(b.String()), " ")
+	if clean == "" {
+		return ""
+	}
+	redacted := privacy.RedactBeforeTruncate(clean, maxRunes*4)
+	runes := []rune(redacted)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes])
+	}
+	return redacted
+}
+
+// IsSensitiveAXContext reports whether an AX role or window/container title matches Dive Makeup's
+// default fail-closed sensitive privacy policy so ancestor sensitivity propagates downward (Codex P1-8).
+func IsSensitiveAXContext(role, title string) bool {
+	return IsSensitiveAXContextWithPolicy(privacy.DefaultPolicy(), "", role, title)
+}
+
+// IsSensitiveAXContextWithPolicy evaluates AX role, AppID, and title against an explicit privacy.Policy (Pi Shard 2 P2-8).
+func IsSensitiveAXContextWithPolicy(pol privacy.Policy, appID, role, title string) bool {
+	lowerRole := strings.ToLower(strings.TrimSpace(role))
+	if lowerRole == "axsecuretextfield" || strings.Contains(lowerRole, "password") || strings.Contains(lowerRole, "secure") {
+		return true
+	}
+	if strings.TrimSpace(title) != "" || strings.TrimSpace(appID) != "" {
+		if pol.ClassifyWindow(domain.WindowIdentity{AppID: appID, Title: title}).Matched {
+			return true
+		}
+	}
+	return false
 }
 
 // AXSnapshot bundles the bounded read-only UIElement list for one foreground application PID.

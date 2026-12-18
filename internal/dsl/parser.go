@@ -38,6 +38,7 @@ const (
 	AnnotArc      AnnotationOp = "arc"
 	AnnotLabel    AnnotationOp = "label"
 	AnnotPlatter  AnnotationOp = "platter"
+	AnnotPointer  AnnotationOp = "pointer"
 	AnnotClear    AnnotationOp = "clear"
 )
 
@@ -234,7 +235,7 @@ func (p *StreamingCommandParser) parseLine(raw string, lineNum int) (Command, bo
 			Annotation: &AnnotationCommand{Op: AnnotClear},
 		}, true, nil
 
-	case AnnotCircle, AnnotRect, AnnotArc, AnnotLine, AnnotPolyline, AnnotLabel, AnnotPlatter:
+	case AnnotCircle, AnnotRect, AnnotArc, AnnotLine, AnnotPolyline, AnnotLabel, AnnotPlatter, AnnotPointer:
 		var ann *AnnotationCommand
 		var err error
 		switch AnnotationOp(op) {
@@ -248,6 +249,8 @@ func (p *StreamingCommandParser) parseLine(raw string, lineNum int) (Command, bo
 			ann, err = parsePath(AnnotationOp(op), rest)
 		case AnnotLabel, AnnotPlatter:
 			ann, err = parseLabel(AnnotationOp(op), rest)
+		case AnnotPointer:
+			ann, err = parsePointer(rest)
 		}
 		if err != nil {
 			return Command{}, false, fmt.Errorf("dsl line %d: %w", lineNum, err)
@@ -376,6 +379,48 @@ func isValidColor(s string) bool {
 	default:
 		return false
 	}
+}
+
+func parsePointer(rest string) (*AnnotationCommand, error) {
+	// Format: X,Y [COLOR] [id NAME]  OR  X Y [COLOR] [id NAME]
+	fields := strings.Fields(rest)
+	if len(fields) < 1 {
+		return nil, errors.New("pointer requires X,Y")
+	}
+	var pt domain.Point
+	var meta []string
+	if strings.Contains(fields[0], ",") {
+		p, err := parseCoordPair(fields[0])
+		if err != nil {
+			return nil, fmt.Errorf("invalid pointer coord: %w", err)
+		}
+		pt = p
+		meta = fields[1:]
+	} else {
+		if len(fields) < 2 {
+			return nil, errors.New("pointer requires X Y coordinates")
+		}
+		x, err := parseFinite(fields[0], maxCoordAbs)
+		if err != nil {
+			return nil, fmt.Errorf("invalid pointer X: %w", err)
+		}
+		y, err := parseFinite(fields[1], maxCoordAbs)
+		if err != nil {
+			return nil, fmt.Errorf("invalid pointer Y: %w", err)
+		}
+		pt = domain.Point{X: x, Y: y}
+		meta = fields[2:]
+	}
+	id, color, err := parseOptionalMeta(meta)
+	if err != nil {
+		return nil, err
+	}
+	return &AnnotationCommand{
+		Op:     AnnotPointer,
+		ID:     id,
+		Points: []domain.Point{pt},
+		Color:  color,
+	}, nil
 }
 
 func parseCircle(rest string) (*AnnotationCommand, error) {
@@ -656,7 +701,21 @@ func parseAction(op, rest string) (*domain.Action, bool, error) {
 		}, true, nil
 
 	case "press", "hotkey":
-		keys := strings.Fields(rest)
+		rawTokens := strings.Fields(rest)
+		var keys []string
+		for _, rt := range rawTokens {
+			if op == "hotkey" && strings.Contains(rt, "+") {
+				for _, part := range strings.Split(rt, "+") {
+					part = strings.TrimSpace(part)
+					if part == "" {
+						return nil, true, fmt.Errorf("invalid key token %q", rt)
+					}
+					keys = append(keys, part)
+				}
+			} else {
+				keys = append(keys, rt)
+			}
+		}
 		if len(keys) == 0 || len(keys) > maxKeysPerAction {
 			return nil, true, fmt.Errorf("%s requires 1..%d keys", op, maxKeysPerAction)
 		}

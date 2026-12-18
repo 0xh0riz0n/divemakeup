@@ -29,9 +29,13 @@ Like any modern Computer Use harness, Dive Makeup draws high-level behavioral an
 
 All third-party Go modules are declared explicitly in [`go.mod`](../go.mod) under permissive open-source licenses (MIT, BSD, ISC, Apache-2.0):
 
-- `github.com/egoist/mygo v1.0.0-beta.13` (MIT) — native GPU UI framework
+- `github.com/egoist/mygo v1.0.0-beta.14` (MIT) — native GPU UI framework
 - `github.com/ebitengine/purego` (Apache-2.0) — zero-CGO native library bindings
 - `github.com/coder/websocket` (ISC) — WebSocket client
 - `github.com/modelcontextprotocol/go-sdk` (MIT) — official Go MCP SDK
 - `modernc.org/sqlite` (BSD-3-Clause) — pure-Go SQLite engine
 - `golang.org/x/sys` (BSD-3-Clause) — OS syscalls
+
+## 4. Release Integrity & Code Signing
+
+Official macOS releases are signed with Apple Developer ID and notarized via Apple Notary Service; Windows SignPath Foundation signing policy and checksum verification procedures are published in [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).

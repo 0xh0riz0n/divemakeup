@@ -37,8 +37,8 @@ if [[ "$actual_go" != "go1.27.5" ]]; then
 fi
 
 mygo_version="$("$GO_BIN" list -m -f '{{.Version}}' github.com/egoist/mygo)"
-if [[ "$mygo_version" != "v1.0.0-beta.13" ]]; then
-  echo "FAIL: expected github.com/egoist/mygo v1.0.0-beta.13, got $mygo_version" >&2
+if [[ "$mygo_version" != "v1.0.0-beta.14" ]]; then
+  echo "FAIL: expected github.com/egoist/mygo v1.0.0-beta.14, got $mygo_version" >&2
   exit 1
 fi
 

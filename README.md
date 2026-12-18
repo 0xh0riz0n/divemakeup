@@ -24,7 +24,7 @@
 <p>
   <a href="#looking-for-an-open-source-skydive-alternative">Skydive Alternative</a> ·
   <a href="#product-screenshots">Screenshots</a> ·
-  <a href="#whats-new-in-v040">What's New in v0.4.0</a> ·
+  <a href="#whats-new-in-v041">What's New in v0.4.1</a> ·
   <a href="#downloads--platform-support">Downloads</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#architecture--isolation">Architecture</a> ·
@@ -40,12 +40,12 @@
 
 If you like the live screen-annotation and voice-guided desktop workflow pioneered by **OpenAI Skydive**, but need **Windows 10/11 &amp; Linux support**, **macOS 14+ compatibility**, **open-source auditability**, or **bring-your-own models (BYOK) &amp; local `$0` tutoring**, **Dive Makeup** is built cleanly from scratch for that exact role:
 
-| Dimension | OpenAI Skydive (Proprietary) | Dive Makeup v0.4.0 (Open-Source Alternative) |
+| Dimension | OpenAI Skydive (Proprietary) | Dive Makeup v0.4.1 (Open-Source Alternative) |
 | :--- | :--- | :--- |
 | **OS Support** | macOS 26+ only at launch | **macOS 14+ (`arm64`/`amd64`)**, **Windows 10/11 (`amd64`/`arm64`)**, **Linux Wayland &amp; X11 (`amd64`/`arm64`)** |
-| **License &amp; Runtime** | Closed-source companion inside ChatGPT | **100% Clean-Room Apache-2.0** pure Go + MyGo Native GPU (~30 MB RSS, zero Electron / WebView) |
-| **Models &amp; Pricing** | Locked to ChatGPT Pro / Business Premium | **4-Tier BYOK Model Studio + 4 One-Click Profiles** — Realtime (Qwen Omni, Gemini Live, OpenAI Realtime, Custom), L1 Decision (L0 Local / Gemini Decision 2 / Cloudflare Clef / OpenAI Decisions `gpt-6-luna` / TypeSafe Jev / Flash), L2 Grounding (AX/UIA + SoM + VLM), L3 Planner + Independent STT/TTS &amp; CLI Subscription Bridges |
-| **Default Permissions** | High-privilege desktop automation | **M1 Read-Only by Default** (zero OS write packages linked; explicit opt-in for M1.5 writes; S01–S28 security matrix) |
+| **License &amp; Runtime** | Closed-source companion inside ChatGPT | **100% Clean-Room Apache-2.0** pure Go + MyGo `v1.0.0-beta.14` Native GPU (~30 MB RSS, zero Electron / WebView) |
+| **Models &amp; Pricing** | Locked to ChatGPT Pro / Business Premium | **4-Tier BYOK Model Studio + Capability Catalog** — Realtime (Qwen Omni, Gemini Live, OpenAI `gpt-realtime-2.1`, Custom), L1 Decision (L0 Local / Gemini Decision 2 / Cloudflare Clef / OpenAI Decisions `gpt-6-luna` / TypeSafe Jev / Flash), L2 Grounding (`ParentTitle > Name` AX/UIA + SoM + VLM), L3 Planner + Independent STT/TTS &amp; CLI Bridges |
+| **Default Permissions** | High-privilege desktop automation | **M1 Read-Only by Default** (zero OS write packages linked; explicit opt-in for M1.5 writes; **S01–S32** security matrix incl. `window_close` hard floor) |
 | **Agent Interop** | Closed runtime | **MCP 2.0 (`stdio` + loopback HTTP/SSE)** with Observe-First guard, `<15ms` preemptive stop, LIFO `ActionJournal` undo &amp; SQLite WAL VFS |
 
 ---
@@ -99,17 +99,27 @@ Every screenshot below is captured directly from Dive Makeup `v0.4.0` running na
 
 ---
 
-## What's New in v0.4.0
+## What's New in v0.4.1
 
-`v0.4.0` completes the 5-phase engineering architecture across model flexibility, visual precision, defense-in-depth safety, `$0` local tutoring, and formal Linux support:
+`v0.4.1` upgrades the UI engine to **MyGo `v1.0.0-beta.14`** and hardens daily desktop reliability, model capability clarity, and safety guarantees (extending the adversarial matrix to **S01–S32**):
 
-| Pillar | Capabilities Delivered in v0.4.0 |
+| Pillar | Capabilities Delivered in v0.4.1 |
 | :--- | :--- |
-| **4-Tier Model Studio &amp; Profiles** | 4 one-click profiles (`Offline Practice`, `Local Private`, `Balanced Hybrid`, `Flagship Cloud`), full L0/L1/L2/L3 + independent STT/TTS routing, opt-in CLI Subscription Bridges ([ADR-0006](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)), **auto key-clear on `BaseURL` change**, and prefix-mismatch guards. |
-| **Precision Perception &amp; Grounding** | Hybrid **AX/UIA → SoM → Numbered Nav → VLM** grounding ([ADR-0005](docs/adr/0005-m15-optional-accessibility-boundaries.md)), 36-slot anti-overlap Set-of-Mark overlays, **Windows HDR SDR-White-Level LUT** calibration, adaptive capture cache, and 6-clock end-to-end latency telemetry. |
-| **Defense-in-Depth Safety (S01–S28)** | 3-tier fail-closed approval policy with **8-language irreversible hard floors**, `needsHand` voice-approval ban, `patchMatches` &amp; PlanningWatch visual drift detection, **Read-to-Bottom + 350ms armed** `cmd/dive-approval`, **Private Mode (`FrameGuard`)**, `PasswordGuard` (`strict`/`blur`/`redact`), anti-poisoning VFS provenance, and LIFO **`ActionJournal` undo**. |
-| **Whiteboard DSL v2 &amp; `$0` GuideMode** | 60fps progressive vector ink strokes, `bbox` feedback + incremental `erase(ids)`, fail-closed password-rect exclusion, **`$0` local GuideMode &amp; LocalWatcher**, live barge-in steering queue, safe workflow templates, and LiveBar geometry dodge. |
-| **MCP 2.0 &amp; Formal Linux M4** | Observe-First Guard (30s single-use frame tokens), `<15ms` preemptive stop, loopback HTTP/SSE MCP bridge with constant-time Bearer + Host DNS-rebinding defense, **formal Linux Wayland/wlroots (8 transforms) + X11 support**, `--doctor --json`, `--bench --json`, opt-in `--check-update`, and **6-target `CGO_ENABLED=0` CI gates**. |
+| **MyGo `beta.14` &amp; Interactive Controls** | Native `ui.ShortcutRecorder` in **Control Center → General** with atomic register-new-then-unregister-old rebinding, OS-reserved conflict blocking &amp; rollback, plus strictly opt-in **Check for Updates** in **About** (zero background network, SSRF-hardened official release API). |
+| **Realtime Capability Catalog &amp; Harness** | Explicit modality/function-calling capability matrix (flagging GLM video-FC limitations &amp; verifying OpenAI `gpt-realtime-2.1` wire contracts), typed `RunPausedClarification` pauses, 3-turn unsubmitted planner refusal circuit breaker, interior-masked unchanged-screen advisory, and fail-closed `CheckpointState` resume. |
+| **Defense-in-Depth Safety (S01–S32)** | Non-bypassable **`window_close` hard floor** (`Cmd+Q` / `Ctrl+Q` / `Alt+F4` / `Cmd+W` / `Ctrl+W` / `AXCloseButton` / 8-language close phrases), single trusted-boundary hotkey canonicalization (`primary+x`, `shift+enter`), pre-dispatch bounded `<=150ms` settle `VerifyTargetPatchStable` (never revives a drift mismatch), and bounded opt-in `<=24px` gentle mouse jitter dead-zone. |
+| **Whiteboard Pointer &amp; AX Disambiguation** | New read-only **`AnnotPointer`** cursor-dart whiteboard primitive (with password-box exclusion &amp; epoch clearing) and privacy-redacted **`ParentTitle > Name`** AX/UIA disambiguation across macOS &amp; Windows. |
+| **Open-Source Signing Transparency** | Published formal **[Code Signing Policy](docs/CODE_SIGNING_POLICY.md)** prepared for SignPath Foundation free OSS Windows signing (with macOS Developer ID signing &amp; Apple notarization live on every release). |
+
+<details>
+<summary><strong>v0.4.0 Foundation (5-Phase Architecture Highlights)</strong></summary>
+
+- **4-Tier Model Studio &amp; Profiles**: 4 one-click profiles (`Offline Practice`, `Local Private`, `Balanced Hybrid`, `Flagship Cloud`), L0/L1/L2/L3 + independent STT/TTS routing, opt-in CLI Subscription Bridges ([ADR-0006](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)), auto key-clear on `BaseURL` change.
+- **Precision Perception &amp; Grounding**: Hybrid **AX/UIA → SoM → Numbered Nav → VLM** ([ADR-0005](docs/adr/0005-m15-optional-accessibility-boundaries.md)), 36-slot anti-overlap Set-of-Mark overlays, **Windows HDR SDR-White-Level LUT** calibration, and 6-clock latency telemetry.
+- **Whiteboard DSL v2 &amp; `$0` GuideMode**: 60fps progressive vector ink strokes, `bbox` feedback + incremental `erase(ids)`, `$0` local GuideMode &amp; LocalWatcher, live barge-in steering, safe workflow templates, and LiveBar geometry dodge.
+- **MCP 2.0 &amp; Formal Linux M4**: Observe-First Guard, `<15ms` preemptive stop, loopback HTTP/SSE MCP bridge, formal Linux Wayland/wlroots (8 transforms) + X11 support, `--doctor --json`, `--bench --json`, and 6-target `CGO_ENABLED=0` CI gates.
+
+</details>
 
 ---
 
@@ -132,7 +142,7 @@ Download prebuilt installers from **[GitHub Releases](https://github.com/web-cas
 | Platform | Architectures | Release Packages | Status |
 | :--- | :--- | :--- | :--- |
 | **macOS 14+** | `arm64`, `amd64` | `.dmg`, `.app.tar.gz` | **Full Native** — ScreenCaptureKit, CoreGraphics, AudioCapture, CGEventTap, optional AX grounding; Developer ID signing &amp; Apple notarization enabled on releases |
-| **Windows 10/11** | `amd64`, `arm64` | `.msix`, `-portable.zip` | **Full Native** — DXGI Desktop Duplication, HDR LUT tone-mapping, `WDA` exclusion, `SendInput`, Win32 UIA grounding &amp; low-level input hooks |
+| **Windows 10/11** | `amd64`, `arm64` | `.msix`, `-portable.zip` | **Full Native** — DXGI Desktop Duplication, HDR LUT tone-mapping, `WDA` exclusion, `SendInput`, Win32 UIA grounding &amp; low-level input hooks (unsigned until [SignPath Foundation](docs/CODE_SIGNING_POLICY.md) approval) |
 | **Linux (Wayland &amp; X11)** | `amd64`, `arm64` | `.deb`, `.rpm`, `.tar.gz` | **Formal M4 Support** — MyGo GTK4/Vulkan UI, XDG Desktop Portal / PipeWire + X11 capture, 8-transform wlroots geometry, `SO_PEERCRED` IPC, and MCP 2.0 |
 
 ---
@@ -179,9 +189,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_third_party_licenses.sh
 
 # Build reproducible installers locally
-VERSION=0.4.0 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.4.0 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.4.0 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.4.1 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.4.1 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.4.1 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>
@@ -210,7 +220,7 @@ Dive Makeup strictly separates its MyGo GPU interface from a **Zero-MyGo pure-Go
 
 ## QA, Fuzzing &amp; Real-OS E2E
 
-Dive Makeup combines Go native fuzzing, golden protocol contract fixtures (`tests/fixtures/protocol_fixtures.jsonl`), S01–S28 adversarial security tests, deterministic visual regression manifests, and real-OS desktop verification:
+Dive Makeup combines Go native fuzzing, golden protocol contract fixtures (`tests/fixtures/protocol_fixtures.jsonl`), **S01–S32** adversarial security tests, deterministic visual regression manifests, and real-OS desktop verification:
 
 ```bash
 # Run Go native fuzzing across 6 core packages (dsl, ipc, domain, privacy, realtime/{qwen,gemini}, store)
@@ -240,6 +250,7 @@ Dive Makeup is a **100% Clean-Room** Apache-2.0 implementation with zero AGPL, G
 - [ADR-0005: M1.5 Optional Accessibility Grounding Boundaries](docs/adr/0005-m15-optional-accessibility-boundaries.md)
 - [ADR-0006: Opt-In CLI Subscription Bridge Trust Boundary](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)
 - [Clean-Room Provenance &amp; Compliance](docs/CLEANROOM.md)
+- [Code Signing Policy (Apple Notary &amp; SignPath Foundation)](docs/CODE_SIGNING_POLICY.md)
 - [Microsoft Store 7.20 Disclosure Draft](docs/compliance/ms-store-7.20-draft.md)
 - [Apache-2.0 License](LICENSE)
 

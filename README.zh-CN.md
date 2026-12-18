@@ -24,7 +24,7 @@
 <p>
   <a href="#为什么选择-dive-makeup-作为-skydive-开源替代">Skydive 替代对比</a> ·
   <a href="#产品真实截图">产品截图</a> ·
-  <a href="#v040-核心亮点">v0.4.0 亮点</a> ·
+  <a href="#v041-核心升级">v0.4.1 升级亮点</a> ·
   <a href="#下载与平台支持">下载安装</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#多进程纵深隔离架构">架构与安全</a> ·
@@ -40,12 +40,12 @@
 
 如果您喜欢 **OpenAI Skydive** 的实时屏幕画圈指引与语音桌面协作体验，但希望在 **Windows 10/11**、**macOS 14+** 与 **Linux** 上开箱使用，或者需要 **完全开源可审计**、**自带 API Key（BYOK）自由选模型** 与 **$0 本地教学引导**，**Dive Makeup** 正是为此洁净室从零打造的 **Skydive 开源替代方案**：
 
-| 对比维度 | OpenAI Skydive（闭源商业版） | Dive Makeup v0.4.0（开源跨平台替代方案） |
+| 对比维度 | OpenAI Skydive（闭源商业版） | Dive Makeup v0.4.1（开源跨平台替代方案） |
 | :--- | :--- | :--- |
 | **系统支持** | 首发仅限 macOS 26+ | **macOS 14+ (`arm64`/`amd64`)**、**Windows 10/11 (`amd64`/`arm64`)**、**Linux Wayland &amp; X11 (`amd64`/`arm64`)** |
-| **开源与架构** | ChatGPT 内嵌闭源客户端 | **100% 洁净室 Apache-2.0** 纯 Go + MyGo 原生 GPU（约 30 MB 内存，零 Electron / WebView） |
-| **模型与费用** | 绑定 ChatGPT Pro / Business Premium | **四层 BYOK 模型中心 + 4 套一键场景画像** — 实时多模态（通义千问 / Gemini Live / OpenAI Realtime / 自定义）、L1 决策（本地规则 / Gemini Decision 2 / Cloudflare Clef / OpenAI `gpt-6-luna` / TypeSafe Jev / Flash）、L2 定位（AX/UIA + SoM + VLM）、L3 通用规划 + 独立 STT/TTS 与 CLI 订阅桥接 |
-| **默认权限边界** | 默认高权限桌面控制 | **M1 默认只读教学**（编译期零写入依赖，显式二次确认后按需开启 M1.5，完整 S01–S28 安全对抗矩阵） |
+| **开源与架构** | ChatGPT 内嵌闭源客户端 | **100% 洁净室 Apache-2.0** 纯 Go + MyGo `v1.0.0-beta.14` 原生 GPU（约 30 MB 内存，零 Electron / WebView） |
+| **模型与费用** | 绑定 ChatGPT Pro / Business Premium | **四层 BYOK 模型中心 + 实时能力目录** — 实时多模态（通义千问 / Gemini Live / OpenAI `gpt-realtime-2.1` / 自定义）、L1 决策（本地规则 / Gemini Decision 2 / Cloudflare Clef / OpenAI `gpt-6-luna` / TypeSafe Jev / Flash）、L2 定位（`ParentTitle > Name` AX/UIA + SoM + VLM）、L3 通用规划 + 独立 STT/TTS 与 CLI 桥接 |
+| **默认权限边界** | 默认高权限桌面控制 | **M1 默认只读教学**（编译期零写入依赖，显式二次确认后按需开启 M1.5，完整 **S01–S32** 安全对抗矩阵含 `window_close` 硬下限） |
 | **开放 Agent 生态** | 封闭运行时 | **MCP 2.0（`stdio` + 本地回环 HTTP/SSE）**，支持先观察后行动守卫、`<15ms` 抢占急停、LIFO 撤销栈与 SQLite WAL VFS |
 
 ---
@@ -99,17 +99,27 @@
 
 ---
 
-## v0.4.0 核心亮点
+## v0.4.1 核心升级
 
-`v0.4.0` 完整落地 5 个阶段的能力升级，全面覆盖模型自由度、精准定位、纵深安全、`$0` 本地教学与 Linux 正式支持：
+`v0.4.1` 将桌面渲染引擎升级至 **MyGo `v1.0.0-beta.14`**，全面强化日常可靠性、模型能力透明度与纵深安全防线（对抗安全矩阵扩展至 **S01–S32**）：
 
-| 能力支柱 | v0.4.0 已落地能力 |
+| 能力支柱 | v0.4.1 已落地能力 |
 | :--- | :--- |
-| **四层模型中心与场景画像** | 4 套一键场景画像（离线练习 / 本地隐私 / 混合推荐 / 云端旗舰），完整 L0/L1/L2/L3 与独立 STT/TTS 路由，可选 CLI 订阅桥接（[ADR-0006](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)），**切换 `BaseURL` 自动清空旧 Key 防串号**与前缀校验守卫。 |
-| **精准感知与混合定位** | **AX/UIA → SoM → 编号导航 → VLM** 混合定位管线（[ADR-0005](docs/adr/0005-m15-optional-accessibility-boundaries.md)）、36 槽防重叠 Set-of-Mark 编号叠加、**Windows HDR SDR 白点亮度 LUT 校准**、自适应采集缓存与 6 时钟端到端延迟观测。 |
-| **纵深安全体系（S01–S28）** | 三级 Fail-Closed 审批策略与 **8 语种不可逆动作硬下限**、`needsHand` 禁用语音误放行、`patchMatches` &amp; PlanningWatch 视觉漂移检测、**读到底部 + 350ms 武装**独立审批窗 `cmd/dive-approval`、**单应用隐私模式（`FrameGuard`）**、`PasswordGuard`（`strict`/`blur`/`redact`）、VFS 来源防投毒与 LIFO **`ActionJournal` 撤销栈**。 |
-| **白板 DSL v2 与 $0 本地教学** | 60fps 渐进矢量笔迹绘制、`bbox` 反馈与增量 `erase(ids)`、密码输入框禁画护栏、**`$0` 本地 GuideMode 步进引导与 LocalWatcher**、语音/文字实时中途纠偏队列、安全工作流模板与 LiveBar 智能避让。 |
-| **MCP 2.0 与 Linux M4 正式版** | 先观察后行动守卫（30s 一次性帧令牌）、`<15ms` 抢占急停、带常量时间 Bearer 与 Host DNS-Rebinding 防护的本地回环 HTTP/SSE 桥接、**Linux Wayland/wlroots 8 变换与 X11 正式支持**、`--doctor --json`、`--bench --json`、可选 `--check-update` 与 **6 目标架构 `CGO_ENABLED=0` CI 门禁**。 |
+| **MyGo `beta.14` 与交互式配置** | **控制中心 → 常规** 新增原生 `ui.ShortcutRecorder` 快捷键录制器（先注册新键再注销旧键的原子热替换 + 系统冲突拦截与失败回滚）；**关于** 页新增纯按需手动 **检查更新**（零后台联网、SSRF 严格锁死官方 Release API）。 |
+| **实时能力目录与 Harness 韧性** | 内置实时多模态能力目录（显式标注 GLM 视频模式无 Function Calling 等限制、强化 OpenAI `gpt-realtime-2.1` 协议契约测试）；Classic 引擎新增结构化澄清暂停（`RunPausedClarification`）、3 轮未提交规划拒绝熔断、排除边缘 8% 的屏幕无变化提示与 Fail-Closed 断点续跑校验（`CheckpointState`）。 |
+| **纵深安全体系（S01–S32）** | 新增不可绕过的 **`window_close` 硬下限**（拦截 `Cmd+Q` / `Ctrl+Q` / `Alt+F4` / `Cmd+W` / `Ctrl+W` / `AXCloseButton` 及 8 语种关闭窗口/退出应用操作）、Broker 可信边界一次性热键归一化（`primary+x`、`shift+enter`）、`<=150ms` 有界落稳单次 `VerifyTargetPatchStable`（漂移永久拒绝绝不重试）与可选 `<=24px` 有界微抖动死区。 |
+| **白板指示指针与 AX 父容器消歧** | 新增只读 **`AnnotPointer`** 指针光标标注（含密码框避让与 Epoch 清屏），macOS/Windows 辅助功能快照新增经脱敏截断的 **`ParentTitle > Name`** 父容器消歧定位。 |
+| **开源代码签名合规政策** | 正式发布 **[代码签名政策（CODE_SIGNING_POLICY.md）](docs/CODE_SIGNING_POLICY.md)**，完成 SignPath Foundation 免费开源 Windows 签名申请准备（macOS 正式版已启用 Apple Developer ID 签名与官方公证）。 |
+
+<details>
+<summary><strong>v0.4.0 架构基线回顾（5 阶段核心能力）</strong></summary>
+
+- **四层模型中心与场景画像**：4 套一键场景画像（离线练习 / 本地隐私 / 混合推荐 / 云端旗舰），完整 L0/L1/L2/L3 与独立 STT/TTS 路由，可选 CLI 订阅桥接（[ADR-0006](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)），切换 `BaseURL` 自动清空旧 Key 防串号。
+- **精准感知与混合定位**：AX/UIA → SoM → 编号导航 → VLM 混合定位管线（[ADR-0005](docs/adr/0005-m15-optional-accessibility-boundaries.md)）、36 槽防重叠 Set-of-Mark、Windows HDR SDR 白点亮度 LUT 校准与 6 时钟延迟观测。
+- **白板 DSL v2 与 $0 本地教学**：60fps 渐进矢量笔迹、`bbox` 反馈与增量 `erase(ids)`、`$0` 本地 GuideMode 与 LocalWatcher、实时中途纠偏队列、安全工作流模板与 LiveBar 智能避让。
+- **MCP 2.0 与 Linux M4 正式版**：先观察后行动守卫、`<15ms` 抢占急停、本地回环 HTTP/SSE 桥接、Linux Wayland/wlroots 8 变换与 X11 正式支持、`--doctor --json`、`--bench --json` 与 6 架构 `CGO_ENABLED=0` CI 门禁。
+
+</details>
 
 ---
 
@@ -132,7 +142,7 @@
 | 操作系统 | 支持架构 | 发布产物 | 支持状态 |
 | :--- | :--- | :--- | :--- |
 | **macOS 14+** | `arm64`, `amd64` | `.dmg`、`.app.tar.gz` | **完整原生支持** — ScreenCaptureKit、CoreGraphics、AudioCapture、CGEventTap 与可选 AX 定位；正式发布启用 Apple Developer ID 签名与官方公证 |
-| **Windows 10/11** | `amd64`, `arm64` | `.msix`、`-portable.zip` | **完整原生支持** — DXGI 桌面采集、HDR LUT 映射、`WDA` 窗口排除、`SendInput`、Win32 UIA 定位与底层物理键鼠抢占钩子 |
+| **Windows 10/11** | `amd64`, `arm64` | `.msix`、`-portable.zip` | **完整原生支持** — DXGI 桌面采集、HDR LUT 映射、`WDA` 窗口排除、`SendInput`、Win32 UIA 定位与底层物理键鼠抢占钩子（待 [SignPath Foundation](docs/CODE_SIGNING_POLICY.md) 批复前为未签名包） |
 | **Linux（Wayland &amp; X11）** | `amd64`, `arm64` | `.deb`、`.rpm`、`.tar.gz` | **M4 正式支持** — MyGo GTK4/Vulkan 原生界面、XDG Desktop Portal / PipeWire 与 X11 采集、wlroots 8 变换坐标、`SO_PEERCRED` IPC 与 MCP 2.0 |
 
 ---
@@ -179,9 +189,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_third_party_licenses.sh
 
 # 本地构建可复现桌面安装包
-VERSION=0.4.0 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.4.0 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.4.0 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.4.1 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.4.1 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.4.1 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>
@@ -210,7 +220,7 @@ Dive Makeup 将 MyGo 原生 GPU 界面层与 **零 MyGo 纯 Go 核心引擎** �
 
 ## 质量保障、模糊测试与真机 E2E
 
-Dive Makeup 结合了 Go 原生模糊测试、协议黄金契约样本（`tests/fixtures/protocol_fixtures.jsonl`）、S01–S28 对抗安全矩阵、防漏跑视觉清单门禁与真实桌面操作系统 E2E 自动化验证：
+Dive Makeup 结合了 Go 原生模糊测试、协议黄金契约样本（`tests/fixtures/protocol_fixtures.jsonl`）、**S01–S32** 对抗安全矩阵、防漏跑视觉清单门禁与真实桌面操作系统 E2E 自动化验证：
 
 ```bash
 # 针对 6 大核心包执行 Go 原生模糊测试（dsl、ipc、domain、privacy、realtime/{qwen,gemini}、store）
@@ -240,6 +250,7 @@ Dive Makeup 为 **100% 洁净室（Clean-Room）** Apache-2.0 开源实现，不
 - [ADR-0005：M1.5 可选辅助功能定位边界](docs/adr/0005-m15-optional-accessibility-boundaries.md)
 - [ADR-0006：可选 CLI 订阅桥接信任边界](docs/adr/0006-cli-subscription-bridge-trust-boundary.md)
 - [Clean-Room 来源与合规声明](docs/CLEANROOM.md)
+- [开源代码签名政策（Apple 公证与 SignPath Foundation）](docs/CODE_SIGNING_POLICY.md)
 - [Microsoft Store 7.20 合规披露草案](docs/compliance/ms-store-7.20-draft.md)
 - [Apache-2.0 开源协议](LICENSE)
 

@@ -197,35 +197,50 @@ func SnapshotUIElements(ctx context.Context, runner *BoundedAXRunner, pid int) (
 		}
 		defer darwinAXCFRelease(childrenAttr)
 
-		var walk func(elem uintptr, depth int)
-		walk = func(elem uintptr, depth int) {
+		var walk func(elem uintptr, depth int, parentTitle string, ancestorSensitive bool)
+		walk = func(elem uintptr, depth int, parentTitle string, ancestorSensitive bool) {
 			if depth > axMaxDepth || len(snap.Elements) >= axMaxElements {
 				snap.Truncated = true
 				return
 			}
 			role := readAXStringAttr(elem, "AXRole")
-			sensitive := isSensitiveAXRole(role)
-			if bounds, ok := readAXBounds(elem); ok {
-				name := ""
-				if !sensitive {
-					name = readAXStringAttr(elem, "AXTitle")
-					if name == "" {
-						name = readAXStringAttr(elem, "AXDescription")
-					}
+			sensitive := ancestorSensitive || isSensitiveAXRole(role)
+			rawName := ""
+			if !sensitive {
+				rawName = readAXStringAttr(elem, "AXTitle")
+				if rawName == "" {
+					rawName = readAXStringAttr(elem, "AXDescription")
 				}
-				if sensitive || name != "" || strings.Contains(strings.ToLower(role), "button") {
+				if IsSensitiveAXContext(role, rawName) {
+					sensitive = true
+					rawName = ""
+				}
+			}
+			cleanName := ""
+			cleanParent := ""
+			if !sensitive {
+				cleanName = SanitizeAXLabelWithLimit(rawName, MaxAXNameRunes)
+				cleanParent = parentTitle
+			}
+			if bounds, ok := readAXBounds(elem); ok {
+				if sensitive || cleanName != "" || strings.Contains(strings.ToLower(role), "button") {
 					snap.Elements = append(snap.Elements, UIElement{
-						ID:        fmt.Sprintf("ax-%d-%d", pid, len(snap.Elements)+1),
-						Role:      role,
-						Name:      name,
-						Bounds:    bounds,
-						Enabled:   !sensitive,
-						Sensitive: sensitive,
+						ID:          fmt.Sprintf("ax-%d-%d", pid, len(snap.Elements)+1),
+						Role:        role,
+						Name:        cleanName,
+						ParentTitle: cleanParent,
+						Bounds:      bounds,
+						Enabled:     !sensitive,
+						Sensitive:   sensitive,
 					})
 				}
 			}
 			if sensitive || depth == axMaxDepth || len(snap.Elements) >= axMaxElements {
 				return
+			}
+			nextParent := cleanParent
+			if cleanName != "" {
+				nextParent = SanitizeAXLabel(rawName)
 			}
 			var arr uintptr
 			if axCopyAttributeValue(elem, childrenAttr, &arr) != 0 || arr == 0 {
@@ -240,12 +255,12 @@ func SnapshotUIElements(ctx context.Context, runner *BoundedAXRunner, pid int) (
 				}
 				child := darwinAXCFArrayAt(arr, i)
 				if child != 0 {
-					walk(child, depth+1)
+					walk(child, depth+1, nextParent, sensitive)
 				}
 			}
 		}
 
-		walk(rootWin, 0)
+		walk(rootWin, 0, "", false)
 		return snap, nil
 	})
 }

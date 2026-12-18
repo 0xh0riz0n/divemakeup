@@ -132,6 +132,7 @@ var allowedNativeSymbols = map[string]struct{}{
 	"DisplayConfigGetDeviceInfo":    {},
 	"GetCursorPos":                  {},
 	"EnumChildWindows":              {},
+	"GetParent":                     {},
 	"GetClassNameW":                 {},
 	"GetWindowLongW":                {},
 	"IsWindowEnabled":               {},

@@ -34,7 +34,7 @@
    - M1 requests ONLY Screen Recording + optional Microphone; Accessibility / Input Monitoring / Apple Events are forbidden until M1.5.
 3. **Approval Separation**: `cmd/dive-approval` is a minimal independent approval UI; it must never import model DSL parsers, Overlay renderers, or `ActionProposer` paths.
 4. **MyGo 1.0 Signals API Only**:
-   - Pinned strictly to `github.com/egoist/mygo v1.0.0-beta.13` with no unapproved `replace` directives.
+   - Pinned strictly to `github.com/egoist/mygo v1.0.0-beta.14` with no unapproved `replace` directives.
    - `ui.View` runs once per window; bind all dynamic labels, colors, and subtrees via `ui.Signal`, `func() T` closures, `ui.Dynamic`, `ui.Show`, or `ui.For`.
    - Use upstream `WindowOptions.DisableFocus` + `Panel` (do NOT reference non-existent fork fields like `PanelKeyboardNever`).
    - NEVER use `Window.SetInputRegion` for security approvals.

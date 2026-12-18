@@ -1743,6 +1743,11 @@ func (e *TutorEngine) projectCommand(
 	if err != nil {
 		return nil, "projection_failed", err
 	}
+	if len(rec.SensitiveRects) > 0 {
+		if err := dsl.ValidateNotOverPasswordRects(sanitized, rec.SensitiveRects); err != nil {
+			return nil, "annotation_over_sensitive_rect", err
+		}
+	}
 	return []OverlayBatchItem{{DisplayID: targetTile.DisplayID, Command: sanitized}}, "", nil
 }
 

@@ -74,8 +74,34 @@ func PaintAnnotations(p *ui.Painter, bounds ui.Rect, items []dsl.AnnotationComma
 			paintCard(p, bounds, item, col, false)
 		case dsl.AnnotPlatter:
 			paintCard(p, bounds, item, col, true)
+		case dsl.AnnotPointer:
+			paintPointer(p, bounds, item, col, reduceMotion)
 		}
 	}
+}
+
+func paintPointer(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col s.Color, reduceMotion bool) {
+	if len(item.Points) < 1 {
+		return
+	}
+	tx := bounds.X + float32(item.Points[0].X)
+	ty := bounds.Y + float32(item.Points[0].Y)
+	// Crisp target pulse ring at pointer tip (static when reduceMotion is active).
+	ring := (&ui.Path{}).Circle(tx, ty, 10)
+	if !reduceMotion {
+		p.StrokePath(ring, 5, col.Alpha(0.24))
+	}
+	p.StrokePath(ring, 2, col.Alpha(0.92))
+
+	// High-contrast pointer dart whose tip anchors directly at (tx, ty).
+	dart := (&ui.Path{}).
+		MoveTo(tx, ty).
+		LineTo(tx+18, ty+12).
+		LineTo(tx+10, ty+14).
+		LineTo(tx+6, ty+22).
+		Close()
+	p.StrokePath(dart, 4.5, s.RGBA(15, 23, 42, 0.72))
+	p.StrokePath(dart, 2.2, col.Alpha(0.98))
 }
 
 func paintCircle(p *ui.Painter, bounds ui.Rect, item dsl.AnnotationCommand, col s.Color, reduceMotion bool) {
@@ -326,6 +352,18 @@ func AnnotationAccessibleBoundsIn(bounds ui.Rect, a dsl.AnnotationCommand, ctx *
 	hasRect := false
 
 	switch a.Op {
+	case dsl.AnnotPointer:
+		if len(a.Points) >= 1 {
+			pad := float32(12)
+			r = ui.Rect{
+				X: float32(a.Points[0].X) - pad,
+				Y: float32(a.Points[0].Y) - pad,
+				W: 28 + pad*2,
+				H: 32 + pad*2,
+			}
+			hasRect = true
+		}
+
 	case dsl.AnnotCircle:
 		if len(a.Points) >= 1 && a.Radius > 0 {
 			pad := float32(a.Radius) + overlayHaloWidth/2

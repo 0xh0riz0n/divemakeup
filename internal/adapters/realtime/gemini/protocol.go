@@ -340,7 +340,7 @@ func buildSetupPayload(model, voice, instructions, resumeHandle string, maxOutpu
 func buildAnnotateScreenFunctionDecl() setupFunctionDecl {
 	return setupFunctionDecl{
 		Name: AnnotateScreenToolName,
-		Description: "Draw read-only visual highlights (circle, rect, line, polyline, arc, label, platter, clear) " +
+		Description: "Draw read-only visual highlights (circle, rect, line, polyline, arc, label, platter, pointer, clear) " +
 			"on the user's screen overlay. Must reference the exact observation_id of the active screen frame.",
 		Behavior: "NON_BLOCKING",
 		Parameters: map[string]any{
@@ -364,7 +364,7 @@ func buildAnnotateScreenFunctionDecl() setupFunctionDecl {
 					"items": map[string]any{
 						"type": "OBJECT",
 						"properties": map[string]any{
-							"op":          map[string]any{"type": "STRING", "enum": []string{"circle", "rect", "line", "polyline", "arc", "label", "platter", "clear"}},
+							"op":          map[string]any{"type": "STRING", "enum": []string{"circle", "rect", "line", "polyline", "arc", "label", "platter", "pointer", "clear"}},
 							"id":          map[string]any{"type": "STRING"},
 							"points":      map[string]any{"type": "ARRAY", "items": map[string]any{"type": "OBJECT", "properties": map[string]any{"x": map[string]any{"type": "NUMBER"}, "y": map[string]any{"type": "NUMBER"}}, "required": []string{"x", "y"}}},
 							"radius":      map[string]any{"type": "NUMBER"},

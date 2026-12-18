@@ -2,31 +2,20 @@ package launcher
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"math"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
+	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/dsl"
 	"github.com/web-casa/divemakeup/internal/ipc"
 	"github.com/web-casa/divemakeup/internal/platform/observe"
-)
-
-const (
-	officialReleaseAPIURL   = "https://api.github.com/repos/web-casa/divemakeup/releases/latest"
-	officialReleaseHostPref = "https://github.com/web-casa/divemakeup/"
-	maxReleaseRespBytes     = 64 * 1024
 )
 
 // DoctorCheck represents one structured health diagnostic with a 1-line actionable fix command.
@@ -202,109 +191,15 @@ func RunDeterministicBench() BenchReport {
 	}
 }
 
-// ReleaseCheckResult describes a strictly read-only, opt-in GitHub Release check outcome.
-type ReleaseCheckResult struct {
-	Checked        bool   `json:"checked"`
-	CurrentVersion string `json:"current_version"`
-	LatestVersion  string `json:"latest_version,omitempty"`
-	UpdateAvail    bool   `json:"update_available"`
-	ReleaseURL     string `json:"release_url,omitempty"`
-	VerifyHint     string `json:"verify_hint,omitempty"`
-}
+// ReleaseCheckResult aliases config.ReleaseCheckResult so CLI and UI share a single SSRF-hardened API.
+type ReleaseCheckResult = config.ReleaseCheckResult
 
-func isAllowedReleaseAPIURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	if u.Scheme == "https" && strings.EqualFold(u.Hostname(), "api.github.com") {
-		return true
-	}
-	// Allow strictly loopback http://127.0.0.1 for local unit tests only.
-	if u.Scheme == "http" {
-		if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
-			return true
-		}
-	}
-	return false
-}
-
-// compareSemver returns 1 if a > b, -1 if a < b, 0 if equal (strictly prevents downgrade false-positives; Pi P2-6).
-func compareSemver(a, b string) int {
-	parse := func(v string) [3]int {
-		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-		v = strings.Split(v, "-")[0]
-		parts := strings.Split(v, ".")
-		var out [3]int
-		for i := 0; i < 3 && i < len(parts); i++ {
-			out[i], _ = strconv.Atoi(parts[i])
-		}
-		return out
-	}
-	pa, pb := parse(a), parse(b)
-	for i := 0; i < 3; i++ {
-		if pa[i] > pb[i] {
-			return 1
-		}
-		if pa[i] < pb[i] {
-			return -1
-		}
-	}
-	return 0
-}
-
-// CheckLatestReleaseOptIn performs a strictly opt-in, read-only, <=3s fail-silent GitHub Release check
-// (ZCode P2-7 / Pi P2-6). Enforces https://api.github.com host allowlist, disables redirects, caps body
-// to 64 KiB, compares semver strictly, and validates ReleaseURL before returning.
+// CheckLatestReleaseOptIn performs a strictly opt-in, read-only, <=3s GitHub Release check
+// enforcing the fixed official GitHub API endpoint (zero loopback HTTP bypass; Codex P1-11).
 func CheckLatestReleaseOptIn(ctx context.Context, currentVersion string, optIn bool, apiURL string) ReleaseCheckResult {
-	res := ReleaseCheckResult{CurrentVersion: strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")}
-	if !optIn {
-		return res
-	}
-	if strings.TrimSpace(apiURL) == "" {
-		apiURL = officialReleaseAPIURL
-	}
-	if !isAllowedReleaseAPIURL(apiURL) {
-		return res
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return res
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "DiveMakeup-ReleaseCheck")
-	client := &http.Client{
-		Timeout: 3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return res
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return res
-	}
-	var payload struct {
-		TagName string `json:"tag_name"`
-		HTMLURL string `json:"html_url"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReleaseRespBytes)).Decode(&payload); err != nil {
-		return res
-	}
-	latest := strings.TrimPrefix(strings.TrimSpace(payload.TagName), "v")
-	res.Checked = true
-	res.LatestVersion = latest
-	if strings.HasPrefix(payload.HTMLURL, officialReleaseHostPref) {
-		res.ReleaseURL = payload.HTMLURL
-	}
-	res.UpdateAvail = latest != "" && compareSemver(latest, res.CurrentVersion) > 0
-	if res.UpdateAvail {
-		res.VerifyHint = "Download from GitHub Releases and verify SHA256SUMS before replacing."
-	}
-	return res
+	return config.CheckLatestReleaseWithTransport(ctx, currentVersion, optIn, apiURL, nil)
+}
+
+func checkLatestReleaseWithTransport(ctx context.Context, currentVersion string, optIn bool, apiURL string, rt http.RoundTripper) ReleaseCheckResult {
+	return config.CheckLatestReleaseWithTransport(ctx, currentVersion, optIn, apiURL, rt)
 }

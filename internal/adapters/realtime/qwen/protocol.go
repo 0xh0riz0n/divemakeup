@@ -265,7 +265,7 @@ func annotateScreenToolDefinition() toolDefinition {
 	return toolDefinition{
 		Type:        "function",
 		Name:        AnnotateScreenToolName,
-		Description: "Draw read-only visual highlights (circle, rect, line, polyline, arc, label, platter, clear) on the user's screen overlay.",
+		Description: "Draw read-only visual highlights (circle, rect, line, polyline, arc, label, platter, pointer, clear) on the user's screen overlay.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -286,7 +286,7 @@ func annotateScreenToolDefinition() toolDefinition {
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"op":          map[string]any{"type": "string", "enum": []string{"circle", "rect", "line", "polyline", "arc", "label", "platter", "clear"}},
+							"op":          map[string]any{"type": "string", "enum": []string{"circle", "rect", "line", "polyline", "arc", "label", "platter", "pointer", "clear"}},
 							"id":          map[string]any{"type": "string"},
 							"points":      map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "number"}, "y": map[string]any{"type": "number"}}, "required": []string{"x", "y"}}},
 							"radius":      map[string]any{"type": "number"},

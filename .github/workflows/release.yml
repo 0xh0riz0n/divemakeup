@@ -247,6 +247,19 @@ jobs:
           $pfxPath = Join-Path $env:RUNNER_TEMP "divemakeup-sign.pfx"
           if (Test-Path $pfxPath) { Remove-Item -Force $pfxPath }
 
+      - name: Fail-closed guard for future SignPath Foundation Windows signing
+        shell: pwsh
+        env:
+          SIGNPATH_ORG_ID: ${{ secrets.SIGNPATH_ORG_ID }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN) -and [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID)) {
+            Write-Host "SignPath Foundation credentials not configured; keeping unsigned Windows packages (see docs/CODE_SIGNING_POLICY.md)."
+            exit 0
+          }
+          # Fail-closed (Pi Shard 3 P1-4): NEVER silently emit unsigned artifacts while claiming SignPath signing succeeded.
+          throw "SignPath Foundation secrets are configured, but SignPath submission + Authenticode verification is not wired yet; refusing to publish unsigned packages as signed."
+
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -346,8 +359,8 @@ jobs:
           | Platform | Architecture | Packages | Notes |
           | :--- | :--- | :--- | :--- |
           | **macOS 14+** | Apple Silicon (`arm64`) / Intel (`amd64`) | `.dmg`, `.app.tar.gz` | Native ScreenCaptureKit, CoreGraphics, AudioCapture, CGEventTap. Signed with Apple Developer ID Application (Hardened Runtime), Apple notarized, and stapled for Gatekeeper. |
-          | **Windows 10/11** | `amd64` / `arm64` | `.msix`, `-portable.zip` | Native DXGI Duplication, `WDA_EXCLUDEFROMCAPTURE=0x11`, SendInput, WH_KEYBOARD_LL/WH_MOUSE_LL. |
-          | **Linux (Preview)** | `amd64` / `arm64` | `-preview.tar.gz`, `.deb`, `.rpm` | Native MyGo GTK4/Vulkan UI, 3 offline sandboxes, Replay, SQLite/VFS, `SO_PEERCRED` IPC, and MCP stdio server. Native Linux PipeWire/X11 screen capture and input execution fail closed until M4. |
+          | **Windows 10/11** | `amd64` / `arm64` | `.msix`, `-portable.zip` | Native DXGI Duplication, HDR LUT tone-mapping, `WDA_EXCLUDEFROMCAPTURE=0x11`, SendInput, Win32 UIA grounding, WH_KEYBOARD_LL/WH_MOUSE_LL. (Unsigned until SignPath Foundation approval — see `docs/CODE_SIGNING_POLICY.md`.) |
+          | **Linux (Wayland & X11)** | `amd64` / `arm64` | `.tar.gz`, `.deb`, `.rpm` | Formal M4 support: MyGo GTK4/Vulkan UI, XDG Desktop Portal / PipeWire + X11 capture, 8-transform wlroots geometry, `SO_PEERCRED` IPC, 3 offline sandboxes, Replay, SQLite/VFS, and MCP 2.0. |
 
           ## Checksum Verification
 

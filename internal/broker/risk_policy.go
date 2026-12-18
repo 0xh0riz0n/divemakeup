@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -140,13 +141,65 @@ func (c *ApprovalPolicyController) ResetOnModelSwitch() {
 	c.mu.Unlock()
 }
 
+var windowCloseHotkeys = map[string]bool{
+	"cmd+q":   true,
+	"ctrl+q":  true,
+	"alt+f4":  true,
+	"cmd+w":   true,
+	"ctrl+w":  true,
+	"ctrl+f4": true,
+}
+
+// Explicit 8-language window/application close phrases and AX close-chrome tokens (Codex P1-7 & Pi Shard 1 P1-2:
+// avoids false positives on generic sub-dialog/tooltip "close" while guarding window/app close targets).
+var windowCloseTargets = []string{
+	"axclosebutton", "window_close", "close_button", "close button",
+	"close window", "close tab", "quit app", "quit application", "exit app", "exit application",
+	"关闭窗口", "关闭应用", "关闭程序", "退出应用", "退出程序",
+	"關閉視窗", "關閉應用程式", "結束應用程式",
+	"ウィンドウを閉じる", "アプリを終了",
+	"fenster schließen", "anwendung beenden",
+	"창 닫기", "앱 종료",
+	"cerrar ventana", "salir de la aplicación",
+	"fermer la fenêtre", "quitter l'application",
+}
+
+func isWindowCloseAction(act domain.Action) bool {
+	if act.Kind == domain.ActionHotkey || act.Kind == domain.ActionPress {
+		// Check modifier-set + primary key across BOTH darwin and non-darwin expansions of
+		// "primary"/"cmdorctrl" so extra modifiers (e.g. Cmd+Shift+Q, Cmd+Shift+W, Ctrl+Shift+W,
+		// Alt+Shift+F4) or Left/Right modifier spelling can NEVER evade S29 (Pi Shard 1 P1-2).
+		for _, goos := range []string{runtime.GOOS, "darwin", "windows"} {
+			mods, primaries := domain.PolicyKeyParts(act.Keys, goos)
+			if len(primaries) == 0 {
+				continue
+			}
+			hasCmdOrCtrl := mods["cmd"] || mods["ctrl"]
+			hasAltOrCtrl := mods["alt"] || mods["ctrl"]
+			for _, pk := range primaries {
+				if hasCmdOrCtrl && (pk == "q" || pk == "w") {
+					return true
+				}
+				if hasAltOrCtrl && pk == "f4" {
+					return true
+				}
+			}
+		}
+	}
+	hay := strings.ToLower(strings.TrimSpace(act.Summary + " " + act.Text))
+	return containsAnyToken(hay, windowCloseTargets)
+}
+
 // ClassifyActionFloor applies deterministic, non-bypassable floor checks across 8 languages,
-// foreground application context (terminal Enter/Paste=run, chat Enter=send), unnamed clicks,
-// password/sensitive targets, and session WebTaint.
+// foreground application context (terminal Enter/Paste=run, chat Enter=send), window-close/quit
+// hard floor (S29), unnamed clicks, password/sensitive targets, and session WebTaint.
 func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier ApprovalTier, webTainted bool) ActionFloorVerdict {
 	v := ActionFloorVerdict{EffectiveRisk: act.BaseRisk}
 	if tier != ApprovalTierStandard && tier != ApprovalTierStrict && tier != ApprovalTierRelaxedSafe {
 		tier = ApprovalTierStandard
+	}
+	if len(act.Keys) > 0 {
+		act.Keys = domain.CanonicalizeActionKeys(act.Keys, runtime.GOOS)
 	}
 
 	// 1. Sensitive/password/auth/browser-payment hard floor.
@@ -185,6 +238,17 @@ func ClassifyActionFloor(act domain.Action, win domain.WindowIdentity, tier Appr
 		v.EffectiveRisk = domain.RiskL3HighRisk
 		v.RequireApproval = true
 		v.Reason = "foreground_chat_send_floor"
+		return v
+	}
+
+	// 2b. Window close / application quit hard floor (S29: prevents silently closing unsaved work).
+	if isWindowCloseAction(act) {
+		v.HardFloor = true
+		v.NeedsHand = true
+		v.FloorCategory = "window_close"
+		v.EffectiveRisk = domain.RiskL3HighRisk
+		v.RequireApproval = true
+		v.Reason = "window_close_or_quit_hard_floor"
 		return v
 	}
 
@@ -403,17 +467,19 @@ func isPasteAction(act domain.Action) bool {
 	if act.Kind != domain.ActionHotkey {
 		return false
 	}
-	hasMod, hasV := false, false
-	for _, k := range act.Keys {
-		lk := strings.ToLower(strings.TrimSpace(k))
-		if lk == "cmd" || lk == "command" || lk == "meta" || lk == "ctrl" || lk == "control" || lk == "shift" {
-			hasMod = true
-		}
-		if lk == "v" || lk == "insert" {
-			hasV = true
+	// Use canonical side-agnostic PolicyKeyParts so LCmd/RCmd/MetaLeft/ControlLeft/LShift/Super
+	// can NEVER evade the terminal paste hard floor (Pi Shard 1 P1-3).
+	mods, primaries := domain.PolicyKeyParts(act.Keys, runtime.GOOS)
+	hasMod := mods["cmd"] || mods["ctrl"] || mods["shift"]
+	if !hasMod {
+		return false
+	}
+	for _, pk := range primaries {
+		if pk == "v" || pk == "insert" {
+			return true
 		}
 	}
-	return hasMod && hasV
+	return false
 }
 
 func containsAnyToken(haystack string, tokens []string) bool {

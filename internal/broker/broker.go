@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"slices"
 	"strings"
@@ -72,6 +73,10 @@ type Executor interface {
 // TargetVerifier performs fresh observation right before OS input submission (and again after approval)
 // to verify window instance identity, absence of occluding modals, local visual digest, and UIPI bounds.
 type TargetVerifier func(ctx context.Context, proposal domain.ActionProposal) (domain.ObservationSnapshot, error)
+
+// PatchSampler optionally captures a fresh RGBA frame of the target display so SafetyBroker can
+// execute VerifyTargetPatchStable right before pointer dispatch (Codex P0-2).
+type PatchSampler func(ctx context.Context, proposal domain.ActionProposal) (*image.RGBA, error)
 
 // ApprovalPrompt is an immutable value delivered exclusively to the isolated cmd/dive-approval process.
 // It is NEVER returned to the proposing Runtime, UI, or MCP caller.
@@ -144,6 +149,7 @@ type approvalTarget struct {
 	DisplayRevision uint64
 	TargetRevision  uint64
 	RegionDigest    string
+	BeforeFrame     *image.RGBA
 }
 
 type pendingChallenge struct {
@@ -172,21 +178,23 @@ type pendingChallenge struct {
 //  3. Challenge-nonce single-use approval verification (isolated from UI/Runtime);
 //  4. Serial OS action scheduling, pre-dispatch target verification, and InputLedger ownership.
 type SafetyBroker struct {
-	sessionID            string
-	epochs               *domain.EpochController
-	ledger               *InputLedger
-	quiet                *QuietPeriodGuard
-	decider              decision.Engine
-	executor             Executor
-	verifier             TargetVerifier
-	approvalSink         func(ApprovalPrompt)
-	onChallengesEmpty    func()
-	telemetry            *telemetry.Recorder
-	approvalTTL          time.Duration
-	maxObservationAge    time.Duration
-	maxPendingChallenges int
-	maxTrackedActions    int
-	nowFn                func() time.Time
+	sessionID              string
+	epochs                 *domain.EpochController
+	ledger                 *InputLedger
+	quiet                  *QuietPeriodGuard
+	decider                decision.Engine
+	executor               Executor
+	verifier               TargetVerifier
+	patchSampler           PatchSampler
+	preDispatchSettleDelay time.Duration
+	approvalSink           func(ApprovalPrompt)
+	onChallengesEmpty      func()
+	telemetry              *telemetry.Recorder
+	approvalTTL            time.Duration
+	maxObservationAge      time.Duration
+	maxPendingChallenges   int
+	maxTrackedActions      int
+	nowFn                  func() time.Time
 
 	policyRevision   atomic.Uint64
 	monitorHealthy   atomic.Bool
@@ -222,22 +230,24 @@ type SafetyBroker struct {
 //   - Takeover monitor starts UNHEALTHY by default until SetTakeoverMonitorHealthy(true) is called.
 //   - Verifier and Executor are mandatory.
 type Config struct {
-	SessionID            string
-	Epochs               *domain.EpochController
-	Ledger               *InputLedger
-	Quiet                *QuietPeriodGuard
-	Decider              decision.Engine
-	Executor             Executor
-	Verifier             TargetVerifier
-	ApprovalSink         func(ApprovalPrompt)
-	OnChallengesEmpty    func() // Invoked whenever pending approval challenges become empty (Codex P1-22).
-	Telemetry            *telemetry.Recorder
-	ApprovalTTL          time.Duration
-	MaxObservationAge    time.Duration
-	MaxPendingChallenges int
-	MaxTrackedActions    int
-	RelaxedApproval      bool
-	NowFn                func() time.Time
+	SessionID              string
+	Epochs                 *domain.EpochController
+	Ledger                 *InputLedger
+	Quiet                  *QuietPeriodGuard
+	Decider                decision.Engine
+	Executor               Executor
+	Verifier               TargetVerifier
+	PatchSampler           PatchSampler
+	PreDispatchSettleDelay time.Duration // Clamped <= MaxPreDispatchSettleDelay (150ms); waits BEFORE final sample (Codex P0-2).
+	ApprovalSink           func(ApprovalPrompt)
+	OnChallengesEmpty      func() // Invoked whenever pending approval challenges become empty (Codex P1-22).
+	Telemetry              *telemetry.Recorder
+	ApprovalTTL            time.Duration
+	MaxObservationAge      time.Duration
+	MaxPendingChallenges   int
+	MaxTrackedActions      int
+	RelaxedApproval        bool
+	NowFn                  func() time.Time
 }
 
 // NewSafetyBroker creates a strictly fail-closed SafetyBroker.
@@ -283,27 +293,37 @@ func NewSafetyBroker(cfg Config) (*SafetyBroker, error) {
 		nowFn = time.Now
 	}
 
+	settleDelay := cfg.PreDispatchSettleDelay
+	if settleDelay < 0 {
+		settleDelay = 0
+	}
+	if settleDelay > MaxPreDispatchSettleDelay {
+		settleDelay = MaxPreDispatchSettleDelay
+	}
+
 	b := &SafetyBroker{
-		sessionID:            cfg.SessionID,
-		epochs:               cfg.Epochs,
-		ledger:               cfg.Ledger,
-		quiet:                cfg.Quiet,
-		decider:              cfg.Decider,
-		executor:             cfg.Executor,
-		verifier:             cfg.Verifier,
-		approvalSink:         cfg.ApprovalSink,
-		onChallengesEmpty:    cfg.OnChallengesEmpty,
-		telemetry:            cfg.Telemetry,
-		approvalTTL:          cfg.ApprovalTTL,
-		maxObservationAge:    cfg.MaxObservationAge,
-		maxPendingChallenges: cfg.MaxPendingChallenges,
-		maxTrackedActions:    cfg.MaxTrackedActions,
-		nowFn:                nowFn,
-		challenges:           make(map[string]*pendingChallenge),
-		actions:              make(map[string]actionRecord),
-		approvalPolicy:       NewApprovalPolicyController(),
-		webTaint:             &WebTaintTracker{},
-		retryGuard:           NewDispatchedNoRetryGuard(),
+		sessionID:              cfg.SessionID,
+		epochs:                 cfg.Epochs,
+		ledger:                 cfg.Ledger,
+		quiet:                  cfg.Quiet,
+		decider:                cfg.Decider,
+		executor:               cfg.Executor,
+		verifier:               cfg.Verifier,
+		patchSampler:           cfg.PatchSampler,
+		preDispatchSettleDelay: settleDelay,
+		approvalSink:           cfg.ApprovalSink,
+		onChallengesEmpty:      cfg.OnChallengesEmpty,
+		telemetry:              cfg.Telemetry,
+		approvalTTL:            cfg.ApprovalTTL,
+		maxObservationAge:      cfg.MaxObservationAge,
+		maxPendingChallenges:   cfg.MaxPendingChallenges,
+		maxTrackedActions:      cfg.MaxTrackedActions,
+		nowFn:                  nowFn,
+		challenges:             make(map[string]*pendingChallenge),
+		actions:                make(map[string]actionRecord),
+		approvalPolicy:         NewApprovalPolicyController(),
+		webTaint:               &WebTaintTracker{},
+		retryGuard:             NewDispatchedNoRetryGuard(),
 	}
 	if cfg.RelaxedApproval {
 		_ = b.approvalPolicy.SetTier(ApprovalTierRelaxedSafe)
@@ -691,6 +711,26 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 	// Deep-clone on entry so caller mutations can NEVER alter validated/pending actions.
 	proposal := cloneProposal(rawProposal)
 
+	// Guard raw key payload bounds BEFORE canonicalizing "+"-joined combos at the trusted broker boundary (Codex P1-9).
+	if len(proposal.Action.Keys) > maxActionKeys {
+		err := fmt.Errorf("%w: too many keys (%d)", ErrUnsupportedAction, len(proposal.Action.Keys))
+		return b.rejected(proposal, err.Error()), err
+	}
+	for _, rawKey := range proposal.Action.Keys {
+		if len(rawKey) > maxInputTokenLen {
+			err := fmt.Errorf("%w: oversized key token", ErrUnsupportedAction)
+			return b.rejected(proposal, err.Error()), err
+		}
+	}
+	if len(proposal.Action.Keys) > 0 {
+		canonKeys, err := domain.CanonicalizeActionKeysStrict(proposal.Action.Keys, "")
+		if err != nil {
+			wrap := fmt.Errorf("%w: %v", ErrUnsupportedAction, err)
+			return b.rejected(proposal, wrap.Error()), wrap
+		}
+		proposal.Action.Keys = canonKeys
+	}
+
 	if err := validateActionSyntax(proposal.Action); err != nil {
 		return b.rejected(proposal, err.Error()), err
 	}
@@ -790,6 +830,25 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 		return failReserved(ErrHumanManualRequired.Error(), ErrHumanManualRequired)
 	}
 
+	// Capture owned deep-copied baseline RGBA patch at proposal time for pointer actions (Pi Shard 1 P1-1 & P2-1).
+	// Uses explicit PatchSampler when provided, or decodes obs.EncodedJPEG from the single authoritative
+	// verifier observation so production dive-broker runs true single-capture identity + patch drift verification!
+	var beforeFrame *image.RGBA
+	if isPointerPatchAction(proposal.Action.Kind) {
+		if b.patchSampler != nil {
+			frame, pErr := b.patchSampler(ctx, proposal)
+			if pErr != nil || frame == nil {
+				if pErr == nil {
+					pErr = fmt.Errorf("%w: baseline patch frame unavailable", ErrTargetVerification)
+				}
+				return failReserved(pErr.Error(), fmt.Errorf("%w: %v", ErrTargetVerification, pErr))
+			}
+			beforeFrame = cloneRGBA(frame)
+		} else if len(obs.EncodedJPEG) > 0 {
+			beforeFrame = decodePatchJPEG(obs.EncodedJPEG)
+		}
+	}
+
 	// Phase 3 (v0.3.2): Deterministic 8-language/foreground/web-taint hard-floor enforcement (non-bypassable).
 	if b.webTaint != nil {
 		b.webTaint.ObserveWindow(obs.ActiveWindow)
@@ -821,6 +880,7 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 			DisplayRevision: obs.DisplayRevision,
 			TargetRevision:  obs.TargetRevision,
 			RegionDigest:    obs.TargetRegionDigest,
+			BeforeFrame:     beforeFrame,
 		}
 		prompt, err := b.mintChallenge(proposal, target, policyRev, leaseGen, riskEval.EffectiveRisk, floorVerdict.NeedsHand, irreversible)
 		if err != nil {
@@ -845,6 +905,7 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 		DisplayRevision: obs.DisplayRevision,
 		TargetRevision:  obs.TargetRevision,
 		RegionDigest:    obs.TargetRegionDigest,
+		BeforeFrame:     beforeFrame,
 	}
 	return b.dispatch(ctx, proposal, &directTarget, policyRev, leaseGen, irreversible)
 }
@@ -1098,10 +1159,69 @@ func (b *SafetyBroker) dispatch(ctx context.Context, proposal domain.ActionPropo
 	}
 
 	// Authoritative pre-dispatch target verification INSIDE dispatchMu right before OS submission
-	// (closes Decision-latency & approval-to-dispatch TOCTOU windows — Pi P0-1).
+	// (closes Decision-latency & approval-to-dispatch TOCTOU windows — Pi P0-1, Codex P0-2, Pi Shard 1 P1-1/P2-1/P2-2).
 	if proposal.Action.Kind != domain.ActionRelease {
-		if _, err := b.verifyTarget(ctx, proposal, expected); err != nil {
-			return failDispatch(fmt.Sprintf("pre-dispatch target verification failed: %v", err), err)
+		if expected != nil && expected.BeforeFrame != nil && isPointerPatchAction(proposal.Action.Kind) {
+			// Register cancelable verification context so HandleTakeover aborts settle waits in <1ms.
+			verifyCtx, verifyCancel := context.WithCancel(ctx)
+			b.cancelMu.Lock()
+			if b.draining.Load() || b.stopping.Load() || !b.monitorHealthy.Load() || !b.epochs.IsValid(proposal.Epoch) {
+				b.cancelMu.Unlock()
+				verifyCancel()
+				return failDispatch(ErrStaleEpoch.Error(), ErrStaleEpoch)
+			}
+			b.inflightCancel = verifyCancel
+			b.inflightActionID = proposal.ActionID
+			b.inflightLeaseGen = leaseGen
+			b.cancelMu.Unlock()
+
+			var verifyErr error
+			targetPt := image.Pt(int(math.Round(proposal.Action.TargetPoint.X)), int(math.Round(proposal.Action.TargetPoint.Y)))
+			matched, _, changedRatio, pErr := VerifyTargetPatchStable(
+				verifyCtx,
+				expected.BeforeFrame,
+				func(sctx context.Context) (*image.RGBA, bool) {
+					afterObs, err := b.verifyTarget(sctx, proposal, expected)
+					if err != nil {
+						verifyErr = err
+						return nil, false
+					}
+					if b.patchSampler != nil {
+						afterFrame, sErr := b.patchSampler(sctx, proposal)
+						if sErr != nil || afterFrame == nil {
+							verifyErr = sErr
+							return nil, false
+						}
+						return cloneRGBA(afterFrame), true
+					}
+					decoded := decodePatchJPEG(afterObs.EncodedJPEG)
+					if decoded == nil {
+						verifyErr = fmt.Errorf("%w: post-settle patch frame unavailable", ErrTargetVerification)
+						return nil, false
+					}
+					return decoded, true
+				},
+				targetPt,
+				DefaultPatchChannelDelta,
+				b.preDispatchSettleDelay,
+			)
+			b.clearInflightCancel()
+			verifyCancel()
+
+			if pErr != nil {
+				return failDispatch(fmt.Sprintf("pre-dispatch patch verify aborted: %v", pErr), fmt.Errorf("%w: %v", ErrTargetVerification, pErr))
+			}
+			if verifyErr != nil {
+				return failDispatch(fmt.Sprintf("pre-dispatch target verification failed: %v", verifyErr), verifyErr)
+			}
+			if !matched {
+				err := fmt.Errorf("%w: local target patch drifted (%.2f%% changed)", ErrTargetVerification, changedRatio*100)
+				return failDispatch(err.Error(), err)
+			}
+		} else {
+			if _, err := b.verifyTarget(ctx, proposal, expected); err != nil {
+				return failDispatch(fmt.Sprintf("pre-dispatch target verification failed: %v", err), err)
+			}
 		}
 	}
 
@@ -1536,6 +1656,15 @@ func (b *SafetyBroker) rejected(proposal domain.ActionProposal, reason string) d
 		Epoch:    proposal.Epoch,
 		Outcome:  domain.OutcomeRejected,
 		Reason:   reason,
+	}
+}
+
+func isPointerPatchAction(kind domain.ActionKind) bool {
+	switch kind {
+	case domain.ActionClick, domain.ActionDoubleClick, domain.ActionRightClick, domain.ActionDrag:
+		return true
+	default:
+		return false
 	}
 }
 

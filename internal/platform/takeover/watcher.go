@@ -3,6 +3,7 @@ package takeover
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,8 +17,12 @@ const (
 	defaultHeartbeatTimeout  = 1500 * time.Millisecond
 	defaultDoubleEscWindow   = 800 * time.Millisecond
 	maxApprovalPauseTTL      = 60 * time.Second
-	rawEventQueueSize        = 256
-	escUrgentQueueSize       = 16
+	// MaxGentleMouseDeadZonePx and MaxGentleMouseDeadZoneDur strictly bound the opt-in
+	// gentle pointer-jitter dead-zone so pointer takeover can NEVER be silently disabled (Codex P0-1).
+	MaxGentleMouseDeadZonePx  = 24.0
+	MaxGentleMouseDeadZoneDur = 250 * time.Millisecond
+	rawEventQueueSize         = 256
+	escUrgentQueueSize        = 16
 )
 
 var (
@@ -64,6 +69,7 @@ const (
 	rawEscapeDown
 	rawEscapeUp
 	rawPointerMove
+	rawMouseDrag
 	rawMouseClick
 	rawMouseWheel
 )
@@ -109,6 +115,18 @@ type Watcher struct {
 	approvalMu         sync.RWMutex
 	approvalUntil      time.Time
 	approvalWindowRect domain.Rect
+
+	// Bounded, opt-in gentle mouse micro-jitter dead-zone (default 0 = disabled, Codex P0-1).
+	deadZoneMu        sync.Mutex
+	deadZoneMaxPx     float64
+	deadZoneMaxDur    time.Duration
+	hasPointerBase    bool
+	pointerBase       domain.Point
+	dzWindowActive    bool
+	dzAnchorPoint     domain.Point
+	dzWindowStartedAt time.Time
+	dzLastMoveAt      time.Time
+	dzAccumulatedDist float64
 
 	escMu     sync.Mutex
 	escDown   bool
@@ -196,6 +214,120 @@ func (w *Watcher) ClearApprovalInProgress() {
 	w.approvalUntil = time.Time{}
 	w.approvalWindowRect = domain.Rect{}
 	w.approvalMu.Unlock()
+}
+
+// SetGentleMouseDeadZone configures an optional, strictly bounded micro-jitter dead-zone for
+// passive pointer-move events ONLY (default 0 = disabled).
+// Passing maxPx <= 0 OR maxDur <= 0 disables the dead-zone fail-closed (Pi Shard 1 P2-5).
+// Clamps maxPx <= MaxGentleMouseDeadZonePx (24px) and maxDur <= MaxGentleMouseDeadZoneDur (250ms).
+// Drags, clicks, wheels, keys, Escape, missing coordinates, unknown baselines, and sustained or
+// stepped slow drift ALWAYS fail closed and trigger immediate takeover (Codex P0-1, Pi Shard 1 P1-4).
+func (w *Watcher) SetGentleMouseDeadZone(maxPx float64, maxDur time.Duration) {
+	w.deadZoneMu.Lock()
+	defer w.deadZoneMu.Unlock()
+	if math.IsNaN(maxPx) || math.IsInf(maxPx, 0) || maxPx <= 0 || maxDur <= 0 {
+		w.deadZoneMaxPx = 0
+		w.deadZoneMaxDur = 0
+		w.resetDeadZoneWindowLocked()
+		return
+	}
+	if maxPx > MaxGentleMouseDeadZonePx {
+		maxPx = MaxGentleMouseDeadZonePx
+	}
+	if maxDur > MaxGentleMouseDeadZoneDur {
+		maxDur = MaxGentleMouseDeadZoneDur
+	}
+	w.deadZoneMaxPx = maxPx
+	w.deadZoneMaxDur = maxDur
+	w.resetDeadZoneWindowLocked()
+}
+
+// RecordPointerBaseline records a trusted pointer position (e.g. after synthetic automation move)
+// so bounded dead-zone displacement can be measured accurately without guessing.
+func (w *Watcher) RecordPointerBaseline(pt domain.Point) {
+	if !pt.Valid() {
+		return
+	}
+	w.deadZoneMu.Lock()
+	w.hasPointerBase = true
+	w.pointerBase = pt
+	w.resetDeadZoneWindowLocked()
+	w.deadZoneMu.Unlock()
+}
+
+// ResetDeadZoneOnEpochChange clears any active micro-jitter window on epoch revocation.
+func (w *Watcher) ResetDeadZoneOnEpochChange() {
+	w.deadZoneMu.Lock()
+	w.hasPointerBase = false
+	w.resetDeadZoneWindowLocked()
+	w.deadZoneMu.Unlock()
+}
+
+func (w *Watcher) resetDeadZoneWindowLocked() {
+	w.dzWindowActive = false
+	w.dzAnchorPoint = domain.Point{}
+	w.dzWindowStartedAt = time.Time{}
+	w.dzLastMoveAt = time.Time{}
+	w.dzAccumulatedDist = 0
+}
+
+func (w *Watcher) absorbWithinGentleDeadZone(now time.Time, ev rawInputEvent) bool {
+	if ev.kind != rawPointerMove {
+		return false
+	}
+	w.deadZoneMu.Lock()
+	defer w.deadZoneMu.Unlock()
+	if w.deadZoneMaxPx <= 0 {
+		if ev.hasPoint && ev.point.Valid() {
+			w.hasPointerBase = true
+			w.pointerBase = ev.point
+		}
+		return false
+	}
+	// Fail closed on missing/invalid coordinates or unknown baseline.
+	if !ev.hasPoint || !ev.point.Valid() || !w.hasPointerBase {
+		if ev.hasPoint && ev.point.Valid() {
+			w.hasPointerBase = true
+			w.pointerBase = ev.point
+		}
+		w.resetDeadZoneWindowLocked()
+		return false
+	}
+
+	step := math.Hypot(ev.point.X-w.pointerBase.X, ev.point.Y-w.pointerBase.Y)
+	w.pointerBase = ev.point
+
+	// Never silently reset the dead-zone window after quiet gaps (Pi Shard 1 P1-4): once an
+	// epoch/automation baseline is recorded, cumulative physical displacement and total elapsed
+	// time since the first physical pointer move are strictly bounded until explicit epoch reset
+	// or new trusted automation baseline. Slow stepped drift (e.g. 20px every 600ms) MUST trigger!
+	if !w.dzWindowActive {
+		if step > w.deadZoneMaxPx {
+			w.resetDeadZoneWindowLocked()
+			return false
+		}
+		w.dzWindowActive = true
+		w.dzAnchorPoint = ev.point
+		w.dzWindowStartedAt = now
+		w.dzLastMoveAt = now
+		w.dzAccumulatedDist = step
+		return true
+	}
+
+	elapsed := now.Sub(w.dzWindowStartedAt)
+	if elapsed < 0 || elapsed > w.deadZoneMaxDur {
+		w.resetDeadZoneWindowLocked()
+		return false
+	}
+	w.dzAccumulatedDist += step
+	anchorDisp := math.Hypot(ev.point.X-w.dzAnchorPoint.X, ev.point.Y-w.dzAnchorPoint.Y)
+	w.dzLastMoveAt = now
+
+	if w.dzAccumulatedDist > w.deadZoneMaxPx || anchorDisp > w.deadZoneMaxPx {
+		w.resetDeadZoneWindowLocked()
+		return false
+	}
+	return true
 }
 
 func (w *Watcher) approvalExcludesPointer(now time.Time, ev rawInputEvent) bool {
@@ -296,6 +428,7 @@ func (w *Watcher) Start(ctx context.Context, onSignal func(ports.TakeoverSignal)
 	w.escDown = false
 	w.lastEscAt = time.Time{}
 	w.escMu.Unlock()
+	w.ResetDeadZoneOnEpochChange()
 
 	rawCh := make(chan rawInputEvent, rawEventQueueSize)
 	escCh := make(chan rawInputEvent, escUrgentQueueSize)
@@ -574,11 +707,25 @@ func (w *Watcher) processRawEvent(ev rawInputEvent) (ports.TakeoverSignal, bool)
 
 	// Only correlate ExpectedSourceTag while automation injection is actively running.
 	if w.automationActive.Load() && w.opts.ExpectedSourceTag != 0 && ev.sourceTag == w.opts.ExpectedSourceTag {
+		if ev.hasPoint && ev.point.Valid() {
+			w.RecordPointerBaseline(ev.point)
+		}
 		return ports.TakeoverSignal{}, false
 	}
 	if w.approvalExcludesPointer(now, ev) {
 		return ports.TakeoverSignal{}, false
 	}
+	if ev.kind == rawPointerMove && w.absorbWithinGentleDeadZone(now, ev) {
+		return ports.TakeoverSignal{}, false
+	}
+	// Any non-absorbed event resets the dead-zone window immediately (fail-closed).
+	w.deadZoneMu.Lock()
+	w.resetDeadZoneWindowLocked()
+	if ev.hasPoint && ev.point.Valid() {
+		w.hasPointerBase = true
+		w.pointerBase = ev.point
+	}
+	w.deadZoneMu.Unlock()
 
 	detail := ev.detail
 	if detail == "" {

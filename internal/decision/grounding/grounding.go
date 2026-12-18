@@ -33,13 +33,14 @@ var (
 // Element is a pure-Go read-only UI control descriptor projected into desktop or frame coordinates.
 // Keeping this decoupled from internal/platform/observe preserves Pure-Go Core Gate 2c.
 type Element struct {
-	ID        string      `json:"id"`
-	Role      string      `json:"role"`
-	Name      string      `json:"name"`
-	Bounds    domain.Rect `json:"bounds"`
-	Enabled   bool        `json:"enabled"`
-	Focused   bool        `json:"focused"`
-	Sensitive bool        `json:"sensitive"`
+	ID          string      `json:"id"`
+	Role        string      `json:"role"`
+	Name        string      `json:"name"`
+	ParentTitle string      `json:"parent_title,omitempty"`
+	Bounds      domain.Rect `json:"bounds"`
+	Enabled     bool        `json:"enabled"`
+	Focused     bool        `json:"focused"`
+	Sensitive   bool        `json:"sensitive"`
 }
 
 // Center returns the midpoint of the element bounds.
@@ -57,23 +58,25 @@ type VLMResolver interface {
 
 // ResolveRequest carries all inputs for hybrid AX + L2 VLM coordinate grounding.
 type ResolveRequest struct {
-	Mode          string
-	Target        string
-	RawPoint      *domain.Point
-	Elements      []Element
-	FrameJPEG     []byte
-	DisplayBounds domain.Rect
-	FrameWidth    int
-	FrameHeight   int
+	Mode              string
+	Target            string
+	RawPoint          *domain.Point
+	Elements          []Element
+	SnapshotTruncated bool
+	FrameJPEG         []byte
+	DisplayBounds     domain.Rect
+	FrameWidth        int
+	FrameHeight       int
 }
 
 // ResolveResult reports the grounded point, its provenance, and whether any screenshot was uploaded.
 type ResolveResult struct {
-	Point          domain.Point
-	Source         string // "ax_exact", "vlm", "raw"
-	MatchedElement *Element
-	Confidence     float64
-	UploadedImage  bool
+	Point             domain.Point
+	Source            string // "ax_exact", "vlm", "raw"
+	MatchedElement    *Element
+	Confidence        float64
+	UploadedImage     bool
+	SnapshotTruncated bool
 }
 
 // ParseTargetName strips optional @"..." or @... quoting conventions used in hybrid DSL actions.
@@ -170,9 +173,12 @@ func ResolveTarget(ctx context.Context, vlm VLMResolver, req ResolveRequest) (Re
 
 	target := ParseTargetName(req.Target)
 
-	// Step 1: Unique exact AX name match (enabled when mode is hybrid or ax_only).
+	// Step 1: Exact full-name AX match first (preserves controls whose own Name contains ">",
+	// e.g. "File > Export" or "Next >" — Pi Shard 2 P2-1), falling back to "ParentTitle > Name"
+	// disambiguation when no literal full-name control matches.
 	if mode != ModeVLMOnly && target != "" {
 		var matches []Element
+		usedParentQual := false
 		for _, el := range elements {
 			if el.Sensitive || !el.Enabled || !el.Bounds.Valid() {
 				continue
@@ -181,18 +187,38 @@ func ResolveTarget(ctx context.Context, vlm VLMResolver, req ResolveRequest) (Re
 				matches = append(matches, el)
 			}
 		}
+		if len(matches) == 0 {
+			if wantParent, wantName, ok := splitParentQualifiedTarget(target); ok {
+				usedParentQual = true
+				for _, el := range elements {
+					if el.Sensitive || !el.Enabled || !el.Bounds.Valid() {
+						continue
+					}
+					if strings.EqualFold(strings.TrimSpace(el.ParentTitle), wantParent) &&
+						strings.EqualFold(strings.TrimSpace(el.Name), wantName) {
+						matches = append(matches, el)
+					}
+				}
+			}
+		}
 		if len(matches) == 1 {
+			// In ax_only mode with a truncated AX snapshot, an unqualified target could have
+			// hidden duplicate siblings beyond the cap -> fail closed (Codex P1-8).
+			if mode == ModeAXOnly && req.SnapshotTruncated && !usedParentQual {
+				return ResolveResult{}, ErrAXTargetAmbiguous
+			}
 			m := matches[0]
 			pt := m.Center()
 			if _, err := HitTest(pt, elements); err != nil {
 				return ResolveResult{}, err
 			}
 			return ResolveResult{
-				Point:          pt,
-				Source:         "ax_exact",
-				MatchedElement: &m,
-				Confidence:     1.0,
-				UploadedImage:  false,
+				Point:             pt,
+				Source:            "ax_exact",
+				MatchedElement:    &m,
+				Confidence:        1.0,
+				UploadedImage:     false,
+				SnapshotTruncated: req.SnapshotTruncated,
 			}, nil
 		}
 		if mode == ModeAXOnly {
@@ -242,6 +268,19 @@ func ResolveTarget(ctx context.Context, vlm VLMResolver, req ResolveRequest) (Re
 	}
 
 	return ResolveResult{}, ErrNoGroundingSource
+}
+
+func splitParentQualifiedTarget(target string) (parent, name string, ok bool) {
+	idx := strings.Index(target, ">")
+	if idx <= 0 || idx >= len(target)-1 {
+		return "", "", false
+	}
+	parent = strings.TrimSpace(target[:idx])
+	name = strings.TrimSpace(target[idx+1:])
+	if parent == "" || name == "" {
+		return "", "", false
+	}
+	return parent, name, true
 }
 
 func clampFloat(v, lo, hi float64) float64 {

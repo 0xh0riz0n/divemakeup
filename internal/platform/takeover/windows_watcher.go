@@ -175,7 +175,13 @@ func winMouseHookThunk(nCode int32, wParam uintptr, lParam uintptr) uintptr {
 			case wmMouseWheel:
 				st.emit(rawInputEvent{kind: rawMouseWheel, sourceTag: uint64(ms.ExtraInfo), detail: "windows physical scroll wheel"})
 			case wmMouseMove:
-				st.emit(rawInputEvent{kind: rawPointerMove, sourceTag: uint64(ms.ExtraInfo), detail: "windows physical pointer movement"})
+				st.emit(rawInputEvent{
+					kind:      rawPointerMove,
+					sourceTag: uint64(ms.ExtraInfo),
+					hasPoint:  true,
+					point:     domain.Point{X: float64(ms.Pt.X), Y: float64(ms.Pt.Y)},
+					detail:    "windows physical pointer movement",
+				})
 			}
 			if time.Since(start) > maxSafeHookCallbackDur {
 				st.report(monitorStatus{FaultReason: "windows mouse hook latency exceeded safe threshold"})

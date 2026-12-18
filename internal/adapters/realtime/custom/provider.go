@@ -47,7 +47,7 @@ When you want to highlight elements on screen, append a fenced JSON block using 
 ` + "```dive-annotations" + `
 {"observation_id":"<id>","space":"frame_px","annotations":[{"op":"circle","points":[{"x":320,"y":180}],"radius":28,"color":"#3566F0"}]}
 ` + "```" + `
-Valid ops: circle, rect, line, polyline, arc, label, platter, clear.`
+Valid ops: circle, rect, line, polyline, arc, label, platter, pointer, clear.`
 
 var (
 	ErrProviderClosed         = errors.New("custom: provider is closed")

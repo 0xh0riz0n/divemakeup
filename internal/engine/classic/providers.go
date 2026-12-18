@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/decision"
@@ -23,10 +25,10 @@ const (
 	defaultClassicHTTPTimeout = 20 * time.Second
 	maxClassicResponseBytes   = 256 * 1024
 	defaultAnthropicVersion   = "2023-06-01"
-	classicSystemPrompt       = `You are Dive Makeup's bounded desktop planning model. Given the user's goal, active window metadata, and recent step transcript, choose either ONE concrete next desktop action or finish the task.
+	classicSystemPrompt       = `You are Dive Makeup's bounded desktop planning model. Given the user's goal, active window metadata, and recent step transcript, choose ONE concrete next desktop action, ask a brief clarification question when blocked by ambiguity, or finish the task.
 Return ONLY valid JSON matching:
-{"done":false,"summary":"short step summary","thought":"brief reasoning","action":{"kind":"move|click|double_click|right_click|drag|scroll|text|press|hotkey|release|focus_window","x":0,"y":0,"end_x":0,"end_y":0,"delta_x":0,"delta_y":0,"text":"","keys":[],"mouse_button":"","target_window_id":"","summary":""}}
-If the goal is complete, set "done":true and omit "action". Never fabricate verification of an unconfirmed action.`
+{"done":false,"summary":"short step summary","thought":"brief reasoning","clarify_question":"","action":{"kind":"move|click|double_click|right_click|drag|scroll|text|press|hotkey|release|focus_window","x":0,"y":0,"end_x":0,"end_y":0,"delta_x":0,"delta_y":0,"text":"","keys":[],"mouse_button":"","target_window_id":"","summary":""}}
+If user clarification is needed, set "clarify_question" and omit "action". If the goal is complete, set "done":true and omit "action". Never fabricate verification of an unconfirmed action.`
 )
 
 // StepTranscript summarizes a prior step for bounded planner context (never includes secrets or raw images).
@@ -41,19 +43,22 @@ type StepTranscript struct {
 
 // PlanRequest carries sanitized, privacy-verified observation metadata to a Classic planner.
 type PlanRequest struct {
-	TaskID      string
-	Prompt      string
-	StepSeq     int
-	History     []StepTranscript
-	Observation domain.ObservationSnapshot
+	TaskID       string
+	Prompt       string
+	StepSeq      int
+	History      []StepTranscript
+	Observation  domain.ObservationSnapshot
+	AdvisoryHint string // Optional non-authoritative harness advisory (e.g. unchanged screen after verified step).
 }
 
 // PlanDecision is the single bounded step returned by a Classic planner.
 type PlanDecision struct {
-	Done    bool
-	Summary string
-	Thought string
-	Action  *domain.Action
+	Done            bool
+	Summary         string
+	Thought         string
+	ClarifyQuestion string
+	Refused         bool // Set when planner refuses BEFORE any OS action is submitted.
+	Action          *domain.Action
 }
 
 // Planner generates the next discrete desktop action or completion signal from an observation.
@@ -79,19 +84,50 @@ type jsonActionWire struct {
 }
 
 type jsonPlanWire struct {
-	Done    bool            `json:"done"`
-	Summary string          `json:"summary"`
-	Thought string          `json:"thought,omitempty"`
-	Action  *jsonActionWire `json:"action,omitempty"`
+	Done            bool            `json:"done"`
+	Summary         string          `json:"summary"`
+	Thought         string          `json:"thought,omitempty"`
+	ClarifyQuestion string          `json:"clarify_question,omitempty"`
+	Refused         bool            `json:"refused,omitempty"`
+	Action          *jsonActionWire `json:"action,omitempty"`
+}
+
+const maxPlannerTextRunes = 512
+
+// sanitizePlannerText validates UTF-8, strips control characters, and caps planner-authored
+// summaries/clarification questions so untrusted LLM output cannot flood UI or TTS (Pi Shard 2 P2-7).
+func sanitizePlannerText(raw string) string {
+	if !utf8.ValidString(raw) {
+		raw = strings.ToValidUTF8(raw, "")
+	}
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if r == '\r' || r == '\n' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.Join(strings.Fields(b.String()), " ")
+	runes := []rune(clean)
+	if len(runes) > maxPlannerTextRunes {
+		return string(runes[:maxPlannerTextRunes])
+	}
+	return clean
 }
 
 func (w jsonPlanWire) toDecision() (PlanDecision, error) {
 	dec := PlanDecision{
-		Done:    w.Done,
-		Summary: strings.TrimSpace(w.Summary),
-		Thought: strings.TrimSpace(w.Thought),
+		Done:            w.Done,
+		Summary:         sanitizePlannerText(w.Summary),
+		Thought:         sanitizePlannerText(w.Thought),
+		ClarifyQuestion: sanitizePlannerText(w.ClarifyQuestion),
+		Refused:         w.Refused,
 	}
-	if w.Done {
+	if dec.Done || dec.ClarifyQuestion != "" || dec.Refused {
 		return dec, nil
 	}
 	if w.Action == nil || strings.TrimSpace(w.Action.Kind) == "" {
@@ -148,6 +184,9 @@ func buildUserPromptText(req PlanRequest) string {
 			fmt.Fprintf(&b, "- #%d action=%s kind=%s outcome=%s verified=%t summary=%q\n",
 				h.Seq, h.ActionID, h.ActionKind, h.Outcome, h.Verified, h.Summary)
 		}
+	}
+	if strings.TrimSpace(req.AdvisoryHint) != "" {
+		fmt.Fprintf(&b, "Harness Advisory: %s\n", strings.TrimSpace(req.AdvisoryHint))
 	}
 	return b.String()
 }

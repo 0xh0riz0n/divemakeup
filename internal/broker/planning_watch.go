@@ -1,8 +1,13 @@
 package broker
 
 import (
+	"bytes"
+	"context"
 	"image"
+	"image/draw"
+	"image/jpeg"
 	"sync"
+	"time"
 )
 
 const (
@@ -11,7 +16,96 @@ const (
 	DefaultPatchHeight        = 108
 	DefaultPatchChannelDelta  = 24
 	DefaultPatchMaxDriftRatio = 0.008 // >0.8% drifted pixels (~200px in 240x108) invalidates pending click/approval
+	// MaxPreDispatchSettleDelay caps slow-machine focus repaint settle wait before final sampling (Codex P0-2).
+	MaxPreDispatchSettleDelay = 150 * time.Millisecond
+	// MaxPreDispatchSampleTimeout bounds post-settle frame capture so a stuck sampler cannot hang takeover cleanup (Pi Shard 1 P2-2).
+	MaxPreDispatchSampleTimeout = 2 * time.Second
 )
+
+// cloneRGBA returns an owned deep copy of src so reused frame buffers can never alias before/after patches (Pi Shard 1 P2-1).
+func cloneRGBA(src *image.RGBA) *image.RGBA {
+	if src == nil {
+		return nil
+	}
+	b := src.Bounds()
+	dst := image.NewRGBA(b)
+	draw.Draw(dst, b, src, b.Min, draw.Src)
+	return dst
+}
+
+// decodePatchJPEG decodes an encoded capture frame into a freshly allocated owned *image.RGBA.
+func decodePatchJPEG(raw []byte) *image.RGBA {
+	if len(raw) == 0 {
+		return nil
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil || img == nil || img.Bounds().Empty() {
+		return nil
+	}
+	b := img.Bounds()
+	dst := image.NewRGBA(b)
+	draw.Draw(dst, b, img, b.Min, draw.Src)
+	return dst
+}
+
+// VerifyTargetPatchStable waits an optional bounded settleDelay (clamped to <=150ms, cancellable via ctx)
+// BEFORE capturing the single authoritative pre-dispatch verification frame, then checks BOTH
+// window/target identity and PatchMatches atomically. It NEVER revives an already-mismatched patch (Codex P0-2).
+func VerifyTargetPatchStable(
+	ctx context.Context,
+	before *image.RGBA,
+	sampleAfter func(context.Context) (after *image.RGBA, identityValid bool),
+	target image.Point,
+	maxChannelDelta int,
+	settleDelay time.Duration,
+) (matched bool, maxObservedDelta int, changedRatio float64, err error) {
+	if before == nil || sampleAfter == nil {
+		return false, 255, 1.0, nil
+	}
+	if settleDelay > MaxPreDispatchSettleDelay {
+		settleDelay = MaxPreDispatchSettleDelay
+	}
+	if settleDelay > 0 {
+		timer := time.NewTimer(settleDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false, 255, 1.0, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return false, 255, 1.0, err
+	}
+	// Run sampleAfter under a bounded timeout and cancellable select so a slow/hung capture
+	// cannot block emergency takeover cleanup indefinitely (Pi Shard 1 P2-2).
+	sampleCtx, cancel := context.WithTimeout(ctx, MaxPreDispatchSampleTimeout)
+	defer cancel()
+	type sampleResult struct {
+		after      *image.RGBA
+		identityOK bool
+	}
+	ch := make(chan sampleResult, 1)
+	go func() {
+		a, ok := sampleAfter(sampleCtx)
+		ch <- sampleResult{after: a, identityOK: ok}
+	}()
+	var sr sampleResult
+	select {
+	case <-sampleCtx.Done():
+		return false, 255, 1.0, sampleCtx.Err()
+	case sr = <-ch:
+	}
+	if !sr.identityOK || sr.after == nil {
+		return false, 255, 1.0, nil
+	}
+	// Reject pointer aliasing when caller passes the exact same buffer without cloning (Pi Shard 1 P2-1).
+	if sr.after == before {
+		return false, 255, 1.0, nil
+	}
+	matched, maxObservedDelta, changedRatio = PatchMatches(before, sr.after, target, maxChannelDelta)
+	return matched, maxObservedDelta, changedRatio, nil
+}
 
 // PatchMatches compares a 240x108 RGB local patch centered at target between before and after frames.
 // Fails closed if either image is nil or dimensions mismatch.

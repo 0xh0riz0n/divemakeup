@@ -171,6 +171,7 @@ type ObservationSnapshot struct {
 	TargetRegionDigest string // visual hash around target point for pre-dispatch verification
 	EncodedJPEG        []byte
 	SelfPolluted       bool
+	SensitiveRects     []Rect // Optional OverlayLocal DIP bounds of password/sensitive input controls (Pi Shard 2 P1-2)
 }
 
 // ActionKind enumerates controlled desktop write actions.

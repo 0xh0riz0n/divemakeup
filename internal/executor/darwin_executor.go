@@ -429,13 +429,13 @@ func darwinMouseButton(name string) (btn uint32, downType uint32, upType uint32)
 
 func darwinModifierFlag(name string) uint64 {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "shift", "lshift", "rshift":
+	case "shift", "lshift", "rshift", "shiftleft", "shiftright":
 		return kCGEventFlagMaskShift
-	case "ctrl", "control", "lctrl", "rctrl":
+	case "ctrl", "control", "lctrl", "rctrl", "controlleft", "controlright":
 		return kCGEventFlagMaskControl
-	case "alt", "option", "lalt", "ralt":
+	case "alt", "option", "lalt", "ralt", "altleft", "altright":
 		return kCGEventFlagMaskAlternate
-	case "cmd", "command", "meta", "super":
+	case "cmd", "command", "meta", "super", "lcmd", "rcmd", "metaleft", "metaright":
 		return kCGEventFlagMaskCommand
 	case "capslock":
 		return kCGEventFlagMaskAlphaShift
@@ -452,12 +452,12 @@ var darwinKeyMap = map[string]uint16{
 	"[": 0x21, "i": 0x22, "p": 0x23, "l": 0x25, "j": 0x26, "'": 0x27, "k": 0x28, ";": 0x29,
 	"\\": 0x2A, ",": 0x2B, "/": 0x2C, "n": 0x2D, "m": 0x2E, ".": 0x2F, "`": 0x32,
 	"enter": 0x24, "return": 0x24, "tab": 0x30, "space": 0x31, "backspace": 0x33, "escape": 0x35, "esc": 0x35,
-	"cmd": 0x37, "command": 0x37, "meta": 0x37, "super": 0x37,
-	"shift": 0x38, "lshift": 0x38, "rshift": 0x3C,
+	"cmd": 0x37, "command": 0x37, "meta": 0x37, "super": 0x37, "lcmd": 0x37, "rcmd": 0x36, "metaleft": 0x37, "metaright": 0x36,
+	"shift": 0x38, "lshift": 0x38, "rshift": 0x3C, "shiftleft": 0x38, "shiftright": 0x3C,
 	"capslock": 0x39,
-	"alt":      0x3A, "option": 0x3A, "lalt": 0x3A, "ralt": 0x3D,
-	"ctrl": 0x3B, "control": 0x3B, "lctrl": 0x3B, "rctrl": 0x3E,
-	"delete": 0x75, "home": 0x73, "end": 0x77, "pageup": 0x74, "pagedown": 0x79,
+	"alt":      0x3A, "option": 0x3A, "lalt": 0x3A, "ralt": 0x3D, "altleft": 0x3A, "altright": 0x3D,
+	"ctrl": 0x3B, "control": 0x3B, "lctrl": 0x3B, "rctrl": 0x3E, "controlleft": 0x3B, "controlright": 0x3E,
+	"delete": 0x75, "del": 0x75, "home": 0x73, "end": 0x77, "pageup": 0x74, "pagedown": 0x79,
 	"left": 0x7B, "right": 0x7C, "down": 0x7D, "up": 0x7E,
 	"f1": 0x7A, "f2": 0x78, "f3": 0x63, "f4": 0x76, "f5": 0x60, "f6": 0x61,
 	"f7": 0x62, "f8": 0x64, "f9": 0x65, "f10": 0x6D, "f11": 0x67, "f12": 0x6F,

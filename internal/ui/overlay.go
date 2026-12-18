@@ -458,6 +458,10 @@ func formatAnnotation(a dsl.AnnotationCommand) string {
 	switch a.Op {
 	case dsl.AnnotLabel, dsl.AnnotPlatter:
 		return fmt.Sprintf("[%s] %s", a.ID, a.Text)
+	case dsl.AnnotPointer:
+		if len(a.Points) > 0 {
+			return fmt.Sprintf("[%s] pointer(%.0f,%.0f)", a.ID, a.Points[0].X, a.Points[0].Y)
+		}
 	case dsl.AnnotCircle:
 		if len(a.Points) > 0 {
 			return fmt.Sprintf("[%s] circle(%.0f,%.0f r=%.0f)", a.ID, a.Points[0].X, a.Points[0].Y, a.Radius)
