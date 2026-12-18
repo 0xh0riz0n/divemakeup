@@ -395,6 +395,7 @@ func RenderLiveBar(state *LiveBarState) {
 	if state.OnContext != nil {
 		state.OnContext(ctx)
 	}
+	bindReduceMotion(ctx, state.ReduceMotion)
 
 	ui.Watch(state.DesiredHeight, func(nextH, _ int) {
 		if state.OnDesiredHeight != nil {
@@ -411,7 +412,7 @@ func RenderLiveBar(state *LiveBarState) {
 		ui.Row().Style(liveBarPillShell).Material(glacierGlassMaterial(true)).Children(func() {
 			// Draggable brand handle: Living Glacier Orb + optional voice wave + concise status.
 			ui.Row().DragWindow().Style(s.Of(s.Grow(1), s.Gap(10), s.Align(s.Center))).Children(func() {
-				RenderGlacierOrb(30, state.currentOrbState, reduceFn)
+				RenderGlacierOrb(32, state.currentOrbState, reduceFn)
 				ui.Show(state.Listening, func() {
 					RenderVoiceWave(func() bool { return state.Listening.Get() }, reduceFn)
 				})
@@ -452,7 +453,7 @@ func RenderLiveBar(state *LiveBarState) {
 				}
 				pttFgFn := func() s.Color {
 					if state.Listening.Get() {
-						return tokStatusOKFg
+						return s.Hex("#0F766E") // on the always-light listening fill: 5.05:1 in both themes
 					}
 					return s.Hex("#FFFFFF")
 				}
@@ -473,8 +474,8 @@ func RenderLiveBar(state *LiveBarState) {
 					}
 					rad := r.H * 0.5
 					if state.Listening.Get() {
-						p.Fill(r, s.Hex("#ECFDF5"), rad)
-						p.Border(r, s.Hex("#10B981"), 1.25, rad)
+						p.Fill(r, s.Hex("#E6FAF7"), rad)
+						p.Border(r, s.Hex("#14B8A6"), 1.25, rad)
 						return
 					}
 					p.FillGradient(r, *gradPrimaryPill, rad)
@@ -573,7 +574,7 @@ func RenderLiveBar(state *LiveBarState) {
 					s.Radius(6),
 					s.Background(tokAccentSoft),
 				).Children(func() {
-					ui.Text(c.TranscriptPrefix).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tokAccentInk))
+					ui.Text(c.TranscriptPrefix).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tokAccentInk))
 				})
 				ui.Text(txt).Style(s.FontSize(13), s.TextColor(tokInkPrimary), s.Grow(1), s.MaxLines(2))
 				ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tokSurfaceHover))).Label(c.Cancel).OnClick(func() {

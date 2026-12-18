@@ -121,6 +121,9 @@ func checkNoCanaryInTexts(t *testing.T, tt *mygoui.Tester) {
 func rasterizeFrame(t *testing.T, tt *mygoui.Tester, expectedDIPW, expectedDIPH int) *image.RGBA {
 	t.Helper()
 	tt.Frame()
+	// Let 160–260ms state/page-enter transitions settle so captures show the resting design.
+	tt.Advance(450 * time.Millisecond)
+	tt.Frame()
 	checkMyGoReactivityHygiene(t, tt)
 	checkNoCanaryInTexts(t, tt)
 	img := tt.Image()

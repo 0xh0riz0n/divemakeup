@@ -37,7 +37,7 @@ func TestExportBilingualShowcaseScreenshots(t *testing.T) {
 			t.Fatalf("mkdir %s: %v", outDir, err)
 		}
 
-		// 1. Control Center (780x560) across key tabs
+		// 1. Control Center (920x640) across key tabs
 		langSig := mygoui.NewSignal(item.lang)
 		displays := []DisplayChoice{
 			{ID: "disp-primary", Label: "Built-in Retina (2560x1600)", Primary: true},
@@ -66,47 +66,47 @@ func TestExportBilingualShowcaseScreenshots(t *testing.T) {
 		}
 		st.ShareConfig.Set(&sc)
 
-		ttSettings := newVisualTester(t, func() { RenderSettings(st) }, 780, 560)
+		ttSettings := newVisualTester(t, func() { RenderSettings(st) }, 920, 640)
 
-		// Models -> Realtime
+		// Models -> Primary (主模型)
 		st.ActiveTab.Set(TabModels)
 		st.ModelsSub.Set(ModelsSubRealtime)
-		exportShowcasePNG(t, filepath.Join(outDir, "control-center-models.png"), rasterizeFrame(t, ttSettings, 780, 560))
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-models.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
-		// Models -> Decision (L1)
+		// Models -> Role Routing (进阶分工)
 		st.ModelsSub.Set(ModelsSubDecision)
-		exportShowcasePNG(t, filepath.Join(outDir, "control-center-decision.png"), rasterizeFrame(t, ttSettings, 780, 560))
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-decision.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
-		// Models -> L2 Grounding
-		st.ModelsSub.Set(ModelsSubGrounding)
-		exportShowcasePNG(t, filepath.Join(outDir, "control-center-grounding.png"), rasterizeFrame(t, ttSettings, 780, 560))
+		// Models -> API Keys Vault (服务商密钥)
+		st.ModelsSub.Set(ModelsSubKeys)
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-grounding.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
 		// General (9 languages + LiveBar recovery + shortcuts)
 		st.ActiveTab.Set(TabGeneral)
-		exportShowcasePNG(t, filepath.Join(outDir, "control-center-general.png"), rasterizeFrame(t, ttSettings, 780, 560))
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-general.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
 		// Screen & Permissions + Multi-Display cards
 		st.ActiveTab.Set(TabScreenPerms)
-		exportShowcasePNG(t, filepath.Join(outDir, "control-center-permissions.png"), rasterizeFrame(t, ttSettings, 780, 560))
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-permissions.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
 		// Privacy & Budget
 		st.ActiveTab.Set(TabPrivacyBudget)
-		exportShowcasePNG(t, filepath.Join(outDir, "control-center-privacy.png"), rasterizeFrame(t, ttSettings, 780, 560))
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-privacy.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
-		// 2. Onboarding Welcome & 3-Sandbox Practice (640x520)
+		// 2. Onboarding Welcome & 3-Sandbox Practice (680x600)
 		initOnb := control.DefaultOnboardingState()
 		perms := control.PermissionSnapshot{ScreenRecording: "granted", Microphone: "granted"}
 		onb := NewOnboardingUIState(langSig, initOnb, perms)
 		onb.Theme.Set(ThemeLight)
 		onb.Step.Set(control.OnboardingStepWelcome)
-		ttOnb := newVisualTester(t, func() { RenderOnboarding(onb) }, 640, 520)
-		exportShowcasePNG(t, filepath.Join(outDir, "onboarding-welcome.png"), rasterizeFrame(t, ttOnb, 640, 520))
+		ttOnb := newVisualTester(t, func() { RenderOnboarding(onb) }, 680, 600)
+		exportShowcasePNG(t, filepath.Join(outDir, "onboarding-welcome.png"), rasterizeFrame(t, ttOnb, 680, 600))
 
 		onb.Step.Set(control.OnboardingStepPractice)
 		onb.SetCompletedSandboxes([]string{"flyer_annotate", "guide_finder"})
-		exportShowcasePNG(t, filepath.Join(outDir, "onboarding-practice.png"), rasterizeFrame(t, ttOnb, 640, 520))
+		exportShowcasePNG(t, filepath.Join(outDir, "onboarding-practice.png"), rasterizeFrame(t, ttOnb, 680, 600))
 
-		// 3. Native GPU Replay Timeline (560x260)
+		// 3. Native GPU Replay Timeline (640x360)
 		repStore := NewReplayStore()
 		repTitle := "Deploy Audit Task"
 		repSum := "Highlight Save Button [REDACTED]"
@@ -133,8 +133,8 @@ func TestExportBilingualShowcaseScreenshots(t *testing.T) {
 		repState.ExclusionVerifier = func() bool { return true }
 		repState.OnSuspendSharing = func(string) bool { return true }
 		repState.RefreshFromStore()
-		ttRep := newVisualTester(t, func() { RenderReplay(repState) }, 560, 260)
-		exportShowcasePNG(t, filepath.Join(outDir, "replay-timeline.png"), rasterizeFrame(t, ttRep, 560, 260))
+		ttRep := newVisualTester(t, func() { RenderReplay(repState) }, 640, 360)
+		exportShowcasePNG(t, filepath.Join(outDir, "replay-timeline.png"), rasterizeFrame(t, ttRep, 640, 360))
 	}
 }
 

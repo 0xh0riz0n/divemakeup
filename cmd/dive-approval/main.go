@@ -62,8 +62,17 @@ type ApprovalModel struct {
 	SummaryText      *ui.Signal[string]
 	EchoText         *ui.Signal[string]
 	NeedScrollUnlock *ui.Signal[bool]
+	ScrollConfirmed  *ui.Signal[bool]
 	Decided          *ui.Signal[string]
-	OnDecision       func(approved bool)
+	// Scroll tracks the bounded content region so long-payload confirmation requires the CURRENT
+	// challenge to actually be scrolled to its end (reset on every LoadPrompt).
+	Scroll *ui.ScrollState
+	// ChallengeSeq changes on every LoadPrompt so the content region repaints and records which
+	// challenge its latest laid-out scroll metrics belong to.
+	ChallengeSeq *ui.Signal[uint64]
+	layoutGen    uint64 // challengeGen whose frame produced the current Scroll metrics
+	viewMounted  bool   // true once RenderApproval has mounted a live ScrollView
+	OnDecision   func(approved bool)
 
 	armedPressActive  bool
 	armedReleaseReady bool
@@ -92,7 +101,11 @@ func NewApprovalModel(prompt ApprovalPrompt, nowFn func() time.Time) *ApprovalMo
 		SummaryText:       ui.NewSignal(prompt.ActionSummary),
 		EchoText:          ui.NewSignal(prompt.TypedEcho),
 		NeedScrollUnlock:  ui.NewSignal(prompt.RequireScrollConfirm),
+		ScrollConfirmed:   ui.NewSignal(false),
 		Decided:           ui.NewSignal("pending"),
+		Scroll:            ui.NewScrollState(),
+		ChallengeSeq:      ui.NewSignal(uint64(0)),
+		layoutGen:         ^uint64(0), // no frame laid out yet
 		scrolledToBottom:  !prompt.RequireScrollConfirm,
 		paintedFrameReady: !prompt.RequirePaintedBarrier,
 		windowExposedOK:   !prompt.RequireExposedWindow,
@@ -107,6 +120,7 @@ func (m *ApprovalModel) LoadPrompt(prompt ApprovalPrompt) {
 	}
 	prompt.TypedEcho = FormatTypedEcho(prompt.TypedEcho, prompt.SensitiveRedacted)
 	m.challengeGen++
+	m.layoutGen = ^uint64(0)
 	m.Prompt = prompt
 	m.ShownAt = time.Time{}
 	m.scrolledToBottom = !prompt.RequireScrollConfirm
@@ -117,13 +131,82 @@ func (m *ApprovalModel) LoadPrompt(prompt ApprovalPrompt) {
 	m.SummaryText.Set(prompt.ActionSummary)
 	m.EchoText.Set(prompt.TypedEcho)
 	m.NeedScrollUnlock.Set(prompt.RequireScrollConfirm)
+	if m.ScrollConfirmed != nil {
+		m.ScrollConfirmed.Set(false)
+	}
 	m.Decided.Set("pending")
+	if m.Scroll != nil {
+		m.Scroll.ScrollTo(0, 0)
+	}
+	if m.ChallengeSeq != nil {
+		m.ChallengeSeq.Set(m.challengeGen)
+	}
+}
+
+// markContentLaidOut records that a frame for the current challenge has been laid out and painted, so
+// Scroll.Y()/MaxY() now describe THIS challenge (ScrollTo and new content apply on the next layout).
+func (m *ApprovalModel) markContentLaidOut() {
+	m.layoutGen = m.challengeGen
+}
+
+// contentFullyRead reports whether the current challenge's content region is scrolled to its end
+// (or needs no scrolling at all).
+func (m *ApprovalModel) contentFullyRead() bool {
+	if m.Scroll == nil || m.layoutGen != m.challengeGen {
+		return false // no presented frame yet for this challenge: metrics may be the previous one's
+	}
+	maxY := m.Scroll.MaxY()
+	return maxY <= 0.5 || m.Scroll.Y() >= maxY-2
+}
+
+// showScrollConfirmButton reports reactively whether the "Confirm Full Payload Read" button should be
+// rendered at the bottom of the scroll region (true when explicitly required by the broker OR when a
+// short multiline payload physically overflows the bounded viewport).
+func (m *ApprovalModel) showScrollConfirmButton() bool {
+	if m.ChallengeSeq != nil {
+		_ = m.ChallengeSeq.Get()
+	}
+	if m.ScrollConfirmed != nil && m.ScrollConfirmed.Get() {
+		return false
+	}
+	if m.NeedScrollUnlock != nil && m.NeedScrollUnlock.Get() {
+		return true
+	}
+	if m.Prompt.RequireScrollConfirm {
+		return true
+	}
+	return m.Scroll != nil && m.Scroll.MaxY() > 0.5
+}
+
+// requiresScrollUnlockForApprove enforces fail-closed read-to-bottom confirmation whenever the broker
+// flagged a long payload OR the mounted content region physically overflows the viewport (including
+// short <240B multiline payloads).
+func (m *ApprovalModel) requiresScrollUnlockForApprove() bool {
+	if m.ScrollConfirmed != nil && m.ScrollConfirmed.Get() {
+		return false
+	}
+	if m.Prompt.RequireScrollConfirm {
+		return true
+	}
+	if m.viewMounted {
+		if m.layoutGen != m.challengeGen {
+			return true // fail-closed until current challenge layout has been measured & painted
+		}
+		return m.Scroll != nil && m.Scroll.MaxY() > 0.5
+	}
+	return false
 }
 
 // MarkScrolledToBottom unlocks read-to-bottom long-payload approval once the user scrolled to the end.
 // MUST be called on the approval window's UI thread (AGENTS §3.4).
 func (m *ApprovalModel) MarkScrolledToBottom() {
+	if !m.contentFullyRead() {
+		return // fail-closed: the user has not actually reached the end of this challenge
+	}
 	m.scrolledToBottom = true
+	if m.ScrollConfirmed != nil {
+		m.ScrollConfirmed.Set(true)
+	}
 	if m.NeedScrollUnlock != nil {
 		m.NeedScrollUnlock.Set(false)
 	}
@@ -153,8 +236,19 @@ func (m *ApprovalModel) MarkHiddenOrBlurred() {
 	m.paintedFrameReady = !m.Prompt.RequirePaintedBarrier
 	m.windowExposedOK = !m.Prompt.RequireExposedWindow
 	m.scrolledToBottom = !m.Prompt.RequireScrollConfirm
+	if m.ScrollConfirmed != nil {
+		m.ScrollConfirmed.Set(false)
+	}
 	if m.NeedScrollUnlock != nil {
 		m.NeedScrollUnlock.Set(m.Prompt.RequireScrollConfirm)
+	}
+	if m.Scroll != nil {
+		m.Scroll.ScrollTo(0, 0)
+	}
+	m.challengeGen++
+	m.layoutGen = ^uint64(0)
+	if m.ChallengeSeq != nil {
+		m.ChallengeSeq.Set(m.challengeGen)
 	}
 	m.ResetGesture()
 }
@@ -187,7 +281,10 @@ func (m *ApprovalModel) ApproveArmed() bool {
 	if m.Decided.Get() != "pending" || m.ShownAt.IsZero() || m.Expired() {
 		return false
 	}
-	if !m.scrolledToBottom || !m.paintedFrameReady || !m.windowExposedOK {
+	if !m.paintedFrameReady || !m.windowExposedOK {
+		return false
+	}
+	if m.requiresScrollUnlockForApprove() {
 		return false
 	}
 	return m.NowFn().Sub(m.ShownAt) >= m.Prompt.ArmDelay
@@ -273,8 +370,8 @@ func ApprovalWindowOptions(m *ApprovalModel) mygo.WindowOptions {
 	pos := &mygo.Point{X: 80, Y: 80}
 	return mygo.WindowOptions{
 		Title:                  "Dive Makeup Security Approval",
-		Width:                  440,
-		Height:                 240,
+		Width:                  460,
+		Height:                 280,
 		Position:               pos,
 		UseContentSize:         true,
 		AlwaysOnTop:            true,
@@ -285,27 +382,33 @@ func ApprovalWindowOptions(m *ApprovalModel) mygo.WindowOptions {
 }
 
 var (
+	// The approval surface deliberately keeps its own high-contrast "security slate + amber" identity,
+	// visually unlike every model-driven Dive Makeup surface, so it cannot be mimicked by an overlay.
 	approvalCard = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(18),
-		s.Gap(10),
-		s.Background(s.Hex("#111827")),
+		s.Padding(s.Pad(18, 20)),
+		s.Gap(12),
+		s.Background(s.Hex("#0F1626")),
 		s.BorderWidth(2),
 		s.BorderColor(s.Hex("#F59E0B")),
 	)
 	approvalTitle = s.Of(
-		s.FontSize(16),
-		s.FontWeight(s.Bold),
-		s.TextColor(s.Hex("#FEF3C7")),
+		s.FontSize(18),
+		s.FontWeight(s.Semibold),
+		s.LetterSpacing(-0.2),
+		s.TextColor(s.Hex("#FDE68A")),
 	)
 	approvalMeta = s.Of(
-		s.FontSize(12),
-		s.TextColor(s.Hex("#D1D5DB")),
+		s.FontSize(13),
+		s.LineHeight(1.45),
+		s.TextColor(s.Hex("#B8C4D6")),
 	)
 	approvalBody = s.Of(
-		s.FontSize(14),
-		s.TextColor(s.Hex("#F9FAFB")),
+		s.FontSize(16),
+		s.FontWeight(s.Medium),
+		s.LineHeight(1.45),
+		s.TextColor(s.Hex("#F8FAFC")),
 	)
 	approvalRow = s.Of(
 		s.Width(s.Fill),
@@ -318,19 +421,36 @@ var (
 // Focused keyboard activation via Enter or Space is explicitly intercepted and blocked;
 // approval requires a fresh armed primary-pointer press-and-release inside the button.
 func RenderApproval(m *ApprovalModel) {
+	m.viewMounted = true
 	ui.Current().SetTheme(ui.DarkTheme())
 	ui.Column().Style(approvalCard).Children(func() {
-		ui.Text("Security Approval Required / 高危操作确认").Style(approvalTitle)
-		ui.Text(m.MetaText).Style(approvalMeta)
-		ui.Text(m.SummaryText).Style(approvalBody)
-		ui.Show(func() bool { return m.EchoText != nil && m.EchoText.Get() != "" }, func() {
-			ui.Text(func() string { return "Payload: " + m.EchoText.Get() }).Style(approvalMeta)
+		// Variable-length content scrolls inside a bounded region so the Reject / Approve row below is
+		// always fully visible and clickable, whatever the metadata or payload length.
+		ui.ScrollView().TrackScroll(m.Scroll).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			// Zero-gap outer wrapper so the 0×0 layout probe never adds a ghost vertical gap above the title.
+			ui.Column().Style(s.Width(s.Fill)).Children(func() {
+				probe := ui.Box().Style(s.Width(0), s.Height(0)).Draw(func(_ *ui.Painter, _ ui.Rect) {
+					m.markContentLaidOut()
+				})
+				ui.Watch(m.ChallengeSeq.Get, func(_, _ uint64) { probe.Repaint() })
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Text("Security Approval Required / 高危操作确认").Style(approvalTitle)
+					ui.Text(m.MetaText).Style(approvalMeta)
+					ui.Text(m.SummaryText).Style(approvalBody)
+					ui.Show(func() bool { return m.EchoText != nil && m.EchoText.Get() != "" }, func() {
+						ui.Text(func() string { return "Payload: " + m.EchoText.Get() }).Style(approvalMeta)
+					})
+				})
+			})
 		})
-		ui.Show(func() bool { return m.NeedScrollUnlock != nil && m.NeedScrollUnlock.Get() }, func() {
-			ui.Button("Confirm Full Payload Read").OnClick(func() { m.MarkScrolledToBottom() })
-		})
-		ui.Spacer()
-		ui.Row().Style(approvalRow).Children(func() {
+		ui.Row().Style(approvalRow, s.NoShrink(true)).Children(func() {
+			// Rendered in the fixed-height action row (never inside ScrollView) so the confirmation
+			// button cannot inflate or perpetuate the ScrollView's measured MaxY() across challenges.
+			ui.Show(func() bool { return m.showScrollConfirmButton() }, func() {
+				ui.Button("Confirm Full Payload Read").
+					Style(s.FontSize(12), s.Padding(s.Pad(6, 10))).
+					OnClick(func() { m.MarkScrolledToBottom() })
+			})
 			ui.Spacer()
 			ui.Button("Reject").OnClick(func() { m.Reject() })
 			ui.PrimaryButton("Approve Action").

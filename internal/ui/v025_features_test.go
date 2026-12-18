@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,23 +100,23 @@ func TestV025LiveBarRestoreMenusAndAboutWebsite(t *testing.T) {
 
 	var showLiveBarClicks int
 	var openedURL string
-	var testedProvider config.ProviderID
+	var testedProvider atomic.Value
 	st.OnShowLiveBar = func() { showLiveBarClicks++ }
 	st.OnOpenURL = func(u string) { openedURL = u }
 	st.OnTestConnection = func(c config.Config, _ []byte) (time.Duration, error) {
-		testedProvider = c.Provider.Active
+		testedProvider.Store(c.Provider.Active)
 		return 88 * time.Millisecond, nil
 	}
 
-	tt := newVisualTester(t, func() { RenderSettings(st) }, 780, 560)
+	tt := newVisualTester(t, func() { RenderSettings(st) }, 920, 640)
 
 	// 1. Models & Keys tab: switch to OpenAI Realtime & Custom Model (Ollama preset) + Test Connection!
 	st.ActiveTab.Set(TabModels)
-	_ = rasterizeFrame(t, tt, 780, 560)
+	_ = rasterizeFrame(t, tt, 920, 640)
 	if err := tt.Click(copyFor(LangZH).ProviderOpenAIName); err != nil {
 		t.Fatalf("click OpenAI Realtime card: %v", err)
 	}
-	_ = rasterizeFrame(t, tt, 780, 560)
+	_ = rasterizeFrame(t, tt, 920, 640)
 	if st.Provider.Get() != string(config.ProviderOpenAI) {
 		t.Fatalf("expected provider=openai, got %q", st.Provider.Get())
 	}
@@ -123,7 +124,7 @@ func TestV025LiveBarRestoreMenusAndAboutWebsite(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).ProviderCustomName); err != nil {
 		t.Fatalf("click Custom Model card: %v", err)
 	}
-	imgCustom := rasterizeFrame(t, tt, 780, 560)
+	imgCustom := rasterizeFrame(t, tt, 920, 640)
 	if st.Provider.Get() != string(config.ProviderCustom) {
 		t.Fatalf("expected provider=custom, got %q", st.Provider.Get())
 	}
@@ -140,8 +141,9 @@ func TestV025LiveBarRestoreMenusAndAboutWebsite(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if testedProvider != config.ProviderCustom || !strings.Contains(st.ConnResultText.Get(), "88 ms") {
-		t.Fatalf("expected Test Connection OK (88 ms) for custom, got prov=%q text=%q", testedProvider, st.ConnResultText.Get())
+	gotProv, _ := testedProvider.Load().(config.ProviderID)
+	if gotProv != config.ProviderCustom || !strings.Contains(st.ConnResultText.Get(), "88 ms") {
+		t.Fatalf("expected Test Connection OK (88 ms) for custom, got prov=%q text=%q", gotProv, st.ConnResultText.Get())
 	}
 
 	// Apply Local Ollama preset programmatically & check fields
@@ -155,7 +157,7 @@ func TestV025LiveBarRestoreMenusAndAboutWebsite(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).NavGeneral); err != nil {
 		t.Fatalf("click General tab: %v", err)
 	}
-	imgGeneral := rasterizeFrame(t, tt, 780, 560)
+	imgGeneral := rasterizeFrame(t, tt, 920, 640)
 	if err := tt.Click(copyFor(LangZH).SettingsShowLiveBarBtn); err != nil {
 		t.Fatalf("click Show LiveBar in General tab: %v", err)
 	}
@@ -166,7 +168,7 @@ func TestV025LiveBarRestoreMenusAndAboutWebsite(t *testing.T) {
 	if err := tt.Click("Français"); err != nil {
 		t.Fatalf("click Français language chip: %v", err)
 	}
-	_ = rasterizeFrame(t, tt, 780, 560)
+	_ = rasterizeFrame(t, tt, 920, 640)
 	if st.Lang.Get() != LangFR || st.LangPref.Get() != LangFR {
 		t.Fatalf("expected Lang=fr LangPref=fr, got lang=%q pref=%q", st.Lang.Get(), st.LangPref.Get())
 	}
@@ -175,14 +177,14 @@ func TestV025LiveBarRestoreMenusAndAboutWebsite(t *testing.T) {
 	if err := tt.Click(copyFor(LangFR).NavAbout); err != nil {
 		t.Fatalf("click About tab in French: %v", err)
 	}
-	_ = rasterizeFrame(t, tt, 780, 560)
+	_ = rasterizeFrame(t, tt, 920, 640)
 	st.Lang.Set(LangZH)
 	st.LangPref.Set(LangZH)
 	tt.Frame()
 	if err := tt.Click(copyFor(LangZH).NavAbout); err != nil {
 		t.Fatalf("click About tab: %v", err)
 	}
-	imgAbout := rasterizeFrame(t, tt, 780, 560)
+	imgAbout := rasterizeFrame(t, tt, 920, 640)
 	if err := tt.Click(copyFor(LangZH).AboutVisitWebsiteBtn); err != nil {
 		t.Fatalf("click Visit dive.makeup button: %v", err)
 	}
@@ -265,55 +267,24 @@ func TestV025DecisionAndPlannerSubTabsAndLiveLoopbackProbes(t *testing.T) {
 		return core.TestPlannerConnection(context.Background(), c, draft)
 	}
 
-	tt := newVisualTester(t, func() { RenderSettings(st) }, 780, 560)
+	tt := newVisualTester(t, func() { RenderSettings(st) }, 920, 640)
 	st.ActiveTab.Set(TabModels)
-	_ = rasterizeFrame(t, tt, 780, 560)
+	_ = rasterizeFrame(t, tt, 920, 640)
 
-	// Switch to Decision (L1) sub-tab
-	if err := tt.Click(copyFor(LangZH).ModelsSubDecisionLabel); err != nil {
-		t.Fatalf("click Decision sub-tab: %v", err)
+	// Switch to Role Routing (进阶分工) sub-tab which hosts both Planner & Cloud Fast Decision cards
+	if err := tt.Click(modelsV042Label(LangZH, "tab_routing")); err != nil {
+		t.Fatalf("click Role Routing sub-tab: %v", err)
 	}
-	_ = rasterizeFrame(t, tt, 780, 560)
+	_ = rasterizeFrame(t, tt, 920, 640)
 	if st.ModelsSub.Get() != ModelsSubDecision {
-		t.Fatalf("expected ModelsSubDecision, got %v", st.ModelsSub.Get())
-	}
-	// Click Cloudflare Clef card, then switch back to Structured & run Test Connection!
-	if err := tt.Click(copyFor(LangZH).DecisionClefName); err != nil {
-		t.Fatalf("click Cloudflare Clef card: %v", err)
-	}
-	imgDecisionClef := rasterizeFrame(t, tt, 780, 560)
-	if err := tt.Click(copyFor(LangZH).DecisionStructuredName); err != nil {
-		t.Fatalf("click Structured Decision card: %v", err)
-	}
-	_ = rasterizeFrame(t, tt, 780, 560)
-	if err := tt.Click(copyFor(LangZH).SettingsTestConnBtn); err != nil {
-		t.Fatalf("click Decision Test Connection: %v", err)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		tt.Frame()
-		if strings.Contains(st.DecisionConnText.Get(), "✓") {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if !strings.Contains(st.DecisionConnText.Get(), "✓") {
-		t.Fatalf("expected Decision probe OK, got %q", st.DecisionConnText.Get())
-	}
-
-	// Switch to General LLM (L3 Planner) sub-tab
-	if err := tt.Click(copyFor(LangZH).ModelsSubPlannerLabel); err != nil {
-		t.Fatalf("click Planner sub-tab: %v", err)
-	}
-	_ = rasterizeFrame(t, tt, 780, 560)
-	if st.ModelsSub.Get() != ModelsSubPlanner {
-		t.Fatalf("expected ModelsSubPlanner, got %v", st.ModelsSub.Get())
+		t.Fatalf("expected ModelsSubDecision (Role Routing), got %v", st.ModelsSub.Get())
 	}
 	// Run Planner Test Connection against loopback mock DeepSeek server!
-	if err := tt.Click(copyFor(LangZH).SettingsTestConnBtn); err != nil {
+	plannerTestLabel := modelsV042Label(LangZH, "role_planner_title") + " · " + copyFor(LangZH).SettingsTestConnBtn
+	if err := tt.Click(plannerTestLabel); err != nil {
 		t.Fatalf("click Planner Test Connection: %v", err)
 	}
-	deadline = time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		if strings.Contains(st.PlannerConnText.Get(), "✓") {
@@ -328,9 +299,37 @@ func TestV025DecisionAndPlannerSubTabsAndLiveLoopbackProbes(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).PresetDeepSeekR1Label); err != nil {
 		t.Fatalf("click DeepSeek R1 preset: %v", err)
 	}
-	imgPlanner := rasterizeFrame(t, tt, 780, 560)
+	imgPlanner := rasterizeFrame(t, tt, 920, 640)
 	if st.PlannerModel.Get() != "deepseek-reasoner" {
 		t.Fatalf("expected PlannerModel=deepseek-reasoner, got %q", st.PlannerModel.Get())
+	}
+
+	// Collapse Planner so Cloud Fast Decision card is right at the top of the viewport,
+	// then click Cloudflare Clef card, switch back to Structured & run Decision Test Connection!
+	st.PlannerEnabled.Set(false)
+	_ = rasterizeFrame(t, tt, 920, 640)
+	if err := tt.Click(copyFor(LangZH).DecisionClefName); err != nil {
+		t.Fatalf("click Cloudflare Clef card: %v", err)
+	}
+	imgDecisionClef := rasterizeFrame(t, tt, 920, 640)
+	if err := tt.Click(copyFor(LangZH).DecisionStructuredName); err != nil {
+		t.Fatalf("click Structured Decision card: %v", err)
+	}
+	_ = rasterizeFrame(t, tt, 920, 640)
+	decTestLabel := modelsV042Label(LangZH, "role_decision_title") + " · " + copyFor(LangZH).SettingsTestConnBtn
+	if err := tt.Click(decTestLabel); err != nil {
+		t.Fatalf("click Decision Test Connection: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if strings.Contains(st.DecisionConnText.Get(), "✓") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !strings.Contains(st.DecisionConnText.Get(), "✓") {
+		t.Fatalf("expected Decision probe OK, got %q", st.DecisionConnText.Get())
 	}
 
 	if outDir := strings.TrimSpace(os.Getenv("DIVECYOU_DUMP_V025_PNGS")); outDir != "" {

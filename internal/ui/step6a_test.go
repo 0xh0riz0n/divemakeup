@@ -721,7 +721,7 @@ func TestHeadlessSettingsOnboardingLiveBarAndTrayIcon(t *testing.T) {
 	}
 	st.OnSaveConfig = func(c config.Config) error { return cfgStore.Save(c) }
 
-	settingsTester := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
+	settingsTester := mygoui.NewTester(func() { RenderSettings(st) }, 920, 640)
 	defer settingsTester.Close()
 	settingsTester.Frame()
 

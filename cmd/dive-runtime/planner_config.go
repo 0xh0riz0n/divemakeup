@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -84,16 +85,16 @@ func resolveClassicPlannerSettings(opts classicPlannerResolveOpts) (resolvedClas
 		if k := envKey(); len(k) > 0 {
 			return k, nil
 		}
-		if opts.Secrets != nil && slot != "" {
-			k, err := opts.Secrets.Get(slot)
-			if err == nil {
-				trimmed := bytes.TrimSpace(k)
-				out := bytes.Clone(trimmed)
-				config.ZeroBytes(k)
-				if len(out) > 0 {
-					return out, nil
-				}
-			} else if !config.IsSecretMissing(err) && !errors.Is(err, config.ErrSecretStoreUnsupported) {
+		if opts.Secrets != nil {
+			k, _, err := config.ResolveSecretWithFallback(
+				opts.Secrets,
+				slot,
+				config.VendorFallbackSecretKeyForURL(endpoint),
+			)
+			if err == nil && len(k) > 0 {
+				return k, nil
+			}
+			if err != nil && !config.IsSecretMissing(err) && !errors.Is(err, config.ErrSecretStoreUnsupported) {
 				return nil, err
 			}
 		}
@@ -114,7 +115,13 @@ func resolveClassicPlannerSettings(opts classicPlannerResolveOpts) (resolvedClas
 		if ep == "" || model == "" {
 			return resolvedClassicPlanner{}, cfg, errors.New("classic planner: both -classic-endpoint and -classic-model are required when overriding via CLI")
 		}
-		key, err := readKeyWithFallback(config.SecretKeyPlannerAPIKey, ep)
+		// Codex P1-3: Only reuse persisted SecretKeyPlannerAPIKey when CLI override matches the persisted
+		// Planner origin; a different host requires -classic-api-key-env or an exact official vendor fallback.
+		dedicatedSlot := config.SecretKey("")
+		if sameOriginHost(ep, normalizeClassicEndpoint(cfg.Planner.BaseURL, cfg.Planner.EffectiveProtocol())) {
+			dedicatedSlot = config.SecretKeyPlannerAPIKey
+		}
+		key, err := readKeyWithFallback(dedicatedSlot, ep)
 		if err != nil {
 			return resolvedClassicPlanner{}, cfg, err
 		}
@@ -201,10 +208,12 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 		eng, err := decision.NewGeminiDecisionEngine(decision.GeminiDecisionOptions{
 			Model: cfg.ActiveModel(),
 			Secret: func() ([]byte, error) {
-				if k, err := secrets.Get(config.SecretKeyDecisionGeminiAPIKey); err == nil && len(k) > 0 {
-					return k, nil
-				}
-				return secrets.Get(config.SecretKeyGeminiAPIKey)
+				k, _, err := config.ResolveSecretWithFallback(
+					secrets,
+					config.SecretKeyDecisionGeminiAPIKey,
+					config.FallbackSecretKeyForDecision(cfg),
+				)
+				return k, err
 			},
 		})
 		if err != nil {
@@ -230,6 +239,7 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 		return decision.NewRouter(opts)
 	case config.DecisionBackendStructured:
 		ep := normalizeClassicEndpoint(cfg.StructuredURL, config.CustomProtocolOpenAI)
+		fb := config.FallbackSecretKeyForDecision(cfg)
 		eng, err := decision.NewStructuredDecisionEngine(decision.StructuredDecisionOptions{
 			Endpoint: ep,
 			Model:    cfg.ActiveModel(),
@@ -240,7 +250,7 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 					}
 					return nil, config.ErrSecretStoreUnsupported
 				}
-				k, err := secrets.Get(config.SecretKeyDecisionCustomAPIKey)
+				k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyDecisionCustomAPIKey, fb)
 				if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
 					return nil, nil
 				}
@@ -252,7 +262,76 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 		}
 		opts.L2Structured = eng
 		return decision.NewRouter(opts)
+	case config.DecisionBackendOpenAI:
+		ep := strings.TrimSpace(cfg.OpenAIURL)
+		if ep == "" {
+			ep = config.DefaultDecisionOpenAIURL
+		}
+		fb := config.FallbackSecretKeyForDecision(cfg)
+		eng, err := decision.NewOpenAIDecisionEngine(decision.OpenAIDecisionOptions{
+			Name:        "openai_decisions",
+			BaseURL:     ep,
+			Model:       cfg.ActiveModel(),
+			SupportsImg: true,
+			SecretFunc: func() ([]byte, error) {
+				if secrets == nil {
+					if config.IsLoopbackEndpoint(ep) {
+						return nil, nil
+					}
+					return nil, config.ErrSecretStoreUnsupported
+				}
+				k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyDecisionOpenAIAPIKey, fb)
+				if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
+					return nil, nil
+				}
+				return k, err
+			},
+		})
+		if err != nil {
+			return localFallback
+		}
+		opts.L1Dedicated = eng
+		return decision.NewRouter(opts)
+	case config.DecisionBackendJev:
+		ep := strings.TrimSpace(cfg.JevURL)
+		if ep == "" {
+			ep = config.DefaultDecisionJevURL
+		}
+		fb := config.FallbackSecretKeyForDecision(cfg)
+		eng, err := decision.NewOpenAIDecisionEngine(decision.OpenAIDecisionOptions{
+			Name:        "jev",
+			BaseURL:     ep,
+			Model:       cfg.ActiveModel(),
+			SupportsImg: false,
+			SecretFunc: func() ([]byte, error) {
+				if secrets == nil {
+					if config.IsLoopbackEndpoint(ep) {
+						return nil, nil
+					}
+					return nil, config.ErrSecretStoreUnsupported
+				}
+				k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyDecisionJevAPIKey, fb)
+				if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
+					return nil, nil
+				}
+				return k, err
+			},
+		})
+		if err != nil {
+			return localFallback
+		}
+		opts.L1Dedicated = eng
+		return decision.NewRouter(opts)
 	default:
 		return localFallback
 	}
+}
+
+func sameOriginHost(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }

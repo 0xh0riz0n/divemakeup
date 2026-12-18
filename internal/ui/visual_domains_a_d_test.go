@@ -42,11 +42,11 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		st.Step.Set(control.OnboardingStepComplete)
 	}
 
-	tt := newVisualTester(t, func() { RenderOnboarding(st) }, 640, 520)
+	tt := newVisualTester(t, func() { RenderOnboarding(st) }, 680, 600)
 
 	// TC-A01: Welcome ZH
 	t0 := time.Now()
-	imgZH := rasterizeFrame(t, tt, 640, 520)
+	imgZH := rasterizeFrame(t, tt, 680, 600)
 	if !tt.HasText(copyFor(LangZH).OnbWelcomeHeading) {
 		t.Fatal("TC-A01: missing ZH welcome heading")
 	}
@@ -62,7 +62,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	// TC-A02: Welcome EN switch
 	t0 = time.Now()
 	lang.Set(LangEN)
-	imgEN := rasterizeFrame(t, tt, 640, 520)
+	imgEN := rasterizeFrame(t, tt, 680, 600)
 	diff := pixelDiffRatio(imgZH, imgEN, image.Rectangle{}, 8)
 	if diff <= 0.001 || !tt.HasText(copyFor(LangEN).OnbWelcomeHeading) {
 		t.Fatalf("TC-A02: EN switch did not update view (diff=%.5f)", diff)
@@ -81,7 +81,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	if err := tt.Click(copyFor(LangEN).OnbStartBtn); err != nil {
 		t.Fatalf("TC-A03 click start: %v", err)
 	}
-	imgPermDenied := rasterizeFrame(t, tt, 640, 520)
+	imgPermDenied := rasterizeFrame(t, tt, 680, 600)
 	if startClicks != 1 || st.Step.Get() != control.OnboardingStepPermissions {
 		t.Fatalf("TC-A03: expected step permissions, got %v clicks=%d", st.Step.Get(), startClicks)
 	}
@@ -106,7 +106,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	lang.Set(LangZH)
 	st.ShowRestartButton.Set(true)
 	st.StatusMessage.Set("屏幕录制授权后需重启一次以生效")
-	imgTCC := rasterizeFrame(t, tt, 640, 520)
+	imgTCC := rasterizeFrame(t, tt, 680, 600)
 	if !tt.HasText(copyFor(LangZH).OnbRestartBtn) {
 		t.Fatal("TC-A04: missing TCC restart button")
 	}
@@ -134,7 +134,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	st.ScreenPermStatus.Set("granted")
 	st.MicPermStatus.Set("denied")
 	st.StatusMessage.Set("已授权屏幕录制；麦克风已拒绝，可仅使用文字模式")
-	imgTextOnly := rasterizeFrame(t, tt, 640, 520)
+	imgTextOnly := rasterizeFrame(t, tt, 680, 600)
 	if !tt.HasText(copyFor(LangZH).OnbNextBtn) {
 		t.Fatal("TC-A05: Next button must be available when Screen=granted and Mic=denied")
 	}
@@ -153,7 +153,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	st.ScreenPermStatus.Set("not_required")
 	st.MicPermStatus.Set("granted")
 	st.StatusMessage.Set("Windows 权限就绪（Screen=not_required, Mic=granted）")
-	imgWinPerm := rasterizeFrame(t, tt, 640, 520)
+	imgWinPerm := rasterizeFrame(t, tt, 680, 600)
 	diff = pixelDiffRatio(imgTextOnly, imgWinPerm, image.Rectangle{}, 8)
 	sA06 := saveVisualPNG(t, "A06_onboarding_perms_granted.png", imgWinPerm, "Permissions Ready (Windows not_required + Mic granted)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
@@ -169,7 +169,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).OnbNextBtn); err != nil {
 		t.Fatalf("TC-A07 click next: %v", err)
 	}
-	imgProv := rasterizeFrame(t, tt, 640, 520)
+	imgProv := rasterizeFrame(t, tt, 680, 600)
 	if nextClicks != 1 || st.Step.Get() != control.OnboardingStepProviderSetup {
 		t.Fatalf("TC-A07: expected ProviderSetup, got %v", st.Step.Get())
 	}
@@ -189,7 +189,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 		t.Fatalf("TC-A08 click skip: %v", err)
 	}
 	st.SetCompletedSandboxes([]string{"flyer_annotate", "guide_finder"})
-	imgPrac := rasterizeFrame(t, tt, 640, 520)
+	imgPrac := rasterizeFrame(t, tt, 680, 600)
 	if skipClicks != 1 || st.Step.Get() != control.OnboardingStepPractice {
 		t.Fatalf("TC-A08: expected Practice, got %v", st.Step.Get())
 	}
@@ -208,7 +208,7 @@ func TestVisualDomainA_Onboarding(t *testing.T) {
 	if err := tt.Click(copyFor(LangZH).OnbFinishBtn); err != nil {
 		t.Fatalf("TC-A09 click finish: %v", err)
 	}
-	imgDone := rasterizeFrame(t, tt, 640, 520)
+	imgDone := rasterizeFrame(t, tt, 680, 600)
 	if finishClicks != 1 || st.Step.Get() != control.OnboardingStepComplete {
 		t.Fatalf("TC-A09: expected Complete, got %v", st.Step.Get())
 	}
@@ -656,11 +656,11 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	}
 
 	// Real production Glacier Control Center viewport is 780x560.
-	tt := newVisualTester(t, func() { RenderSettings(st) }, 780, 560)
+	tt := newVisualTester(t, func() { RenderSettings(st) }, 920, 640)
 
 	// TC-D01: Default Mock provider on Models & Keys tab
 	t0 := time.Now()
-	imgD01 := rasterizeFrame(t, tt, 780, 560)
+	imgD01 := rasterizeFrame(t, tt, 920, 640)
 	sD01 := saveVisualPNG(t, "D01_settings_default_mock_top.png", imgD01, "Control Center Default Offline Practice (780x560)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
 		CaseID: "TC-D01", Domain: "D", Title: "Control Center 默认离线练习（780×560）",
@@ -676,13 +676,13 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	qwenCfg.Provider.Active = config.ProviderQwen
 	qwenCfg.Provider.QwenRegion = config.QwenRegionCN
 	st.SyncFromConfig(qwenCfg, false)
-	imgD02a := rasterizeFrame(t, tt, 780, 560)
+	imgD02a := rasterizeFrame(t, tt, 920, 640)
 	if _, ok := tt.Find(copyFor(LangZH).SettingsSaveBtn); !ok {
 		t.Fatal("TC-D02: Save button unreachable on sticky footer at 780x560")
 	}
 	// Verify optional Glacier Dark mode switches cleanly and renders crisp contrast!
 	st.Theme.Set(ThemeDark)
-	imgD02b := rasterizeFrame(t, tt, 780, 560)
+	imgD02b := rasterizeFrame(t, tt, 920, 640)
 	st.Theme.Set(ThemeLight)
 	tt.Frame()
 	diffScroll := pixelDiffRatio(imgD02a, imgD02b, image.Rectangle{}, 8)
@@ -699,11 +699,11 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	// TC-D03: EN mode + General tab (Language / Appearance / Global Shortcuts)
 	t0 = time.Now()
 	lang.Set(LangEN)
-	imgD03 := rasterizeFrame(t, tt, 780, 560)
+	imgD03 := rasterizeFrame(t, tt, 920, 640)
 	if err := tt.Click(copyFor(LangEN).NavGeneral); err != nil {
 		t.Fatalf("TC-D03 click General tab: %v", err)
 	}
-	imgD03General := rasterizeFrame(t, tt, 780, 560)
+	imgD03General := rasterizeFrame(t, tt, 920, 640)
 	if err := tt.Click(copyFor(LangEN).NavModels); err != nil {
 		t.Fatalf("TC-D03 return Models tab: %v", err)
 	}
@@ -725,7 +725,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	_ = secrets.Set(config.SecretKeyGeminiAPIKey, []byte("stored-gemini-sentinel"))
 	st.Provider.Set(string(config.ProviderGemini))
 	st.KeyConfigured.Set(st.OnProviderChanged(config.SecretKeyGeminiAPIKey))
-	imgD04 := rasterizeFrame(t, tt, 780, 560)
+	imgD04 := rasterizeFrame(t, tt, 920, 640)
 	if !st.KeyConfigured.Get() {
 		t.Fatal("TC-D04: expected KeyConfigured=true for Gemini after store check")
 	}
@@ -739,16 +739,17 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		Screenshots: []visualScreenshotMeta{sD04},
 	})
 
-	// TC-D05: API Key masked with synthetic canary -> Save -> zero residual draft + verified in SecretStore!
+	// TC-D05: API Key masked with synthetic canary -> unified Save Changes -> zero residual draft + verified in SecretStore!
 	t0 = time.Now()
 	st.Provider.Set(string(config.ProviderQwen))
 	st.KeyConfigured.Set(false)
 	st.KeyDraft.Set(visualCanaryAPIKey)
-	imgD05a := rasterizeFrame(t, tt, 780, 560) // checkNoCanaryInTexts ALSO proves Password(true) hides raw key from rendered text tree!
-	if err := tt.Click(copyFor(LangZH).SettingsSaveKey); err != nil {
-		t.Fatalf("TC-D05 click SaveKey: %v", err)
+	imgD05a := rasterizeFrame(t, tt, 920, 640) // checkNoCanaryInTexts ALSO proves Password(true) hides raw key from rendered text tree!
+	if err := tt.Click(copyFor(LangZH).SettingsSaveBtn); err != nil {
+		t.Fatalf("TC-D05 click SaveChanges: %v", err)
 	}
-	imgD05b := rasterizeFrame(t, tt, 780, 560)
+	waitForSaveIdle(t, tt, st)
+	imgD05b := rasterizeFrame(t, tt, 920, 640)
 	if st.KeyDraft.Get() != "" || !st.KeyConfigured.Get() {
 		t.Fatalf("TC-D05: expected KeyDraft cleared & KeyConfigured=true, got draftLen=%d cfg=%v", len(st.KeyDraft.Get()), st.KeyConfigured.Get())
 	}
@@ -786,7 +787,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		IncludeSecondaryTile: true,
 	}
 	st.ShareConfig.Set(&sc)
-	imgD06 := rasterizeFrame(t, tt, 780, 560)
+	imgD06 := rasterizeFrame(t, tt, 920, 640)
 	normEmpty := config.NormalizeShareSelection(nil)
 	if normEmpty.DefaultShareMode != domain.ShareDisabled || normEmpty.AuthorizedDisplayIDs == nil || len(normEmpty.AuthorizedDisplayIDs) != 0 {
 		t.Fatalf("TC-D06: NormalizeShareSelection(nil) must fail-closed to ShareDisabled + []string{}, got %+v", normEmpty)
@@ -825,7 +826,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	imgD07 := rasterizeFrame(t, tt, 780, 560)
+	imgD07 := rasterizeFrame(t, tt, 920, 640)
 	savedMu.Lock()
 	if len(savedCfgs) == 0 {
 		savedMu.Unlock()
@@ -879,13 +880,18 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	st.WorkspaceID.Set("bad.workspace/inject")
 	st.SoftCostUSD.Set("5.00")
 	st.HardCostUSD.Set("1.00")
+	savedMu.Lock()
 	prevSaved := len(savedCfgs)
+	savedMu.Unlock()
 	if err := tt.Click(copyFor(LangZH).SettingsSaveBtn); err != nil {
 		t.Fatalf("TC-D08 click Save: %v", err)
 	}
-	imgD08 := rasterizeFrame(t, tt, 780, 560)
-	if len(savedCfgs) != prevSaved || strings.TrimSpace(st.FeedbackText.Get()) == "" {
-		t.Fatalf("TC-D08: invalid settings must be rejected with feedback; saved=%d->%d feedback=%q", prevSaved, len(savedCfgs), st.FeedbackText.Get())
+	imgD08 := rasterizeFrame(t, tt, 920, 640)
+	savedMu.Lock()
+	afterSaved := len(savedCfgs)
+	savedMu.Unlock()
+	if afterSaved != prevSaved || strings.TrimSpace(st.FeedbackText.Get()) == "" {
+		t.Fatalf("TC-D08: invalid settings must be rejected with feedback; saved=%d->%d feedback=%q", prevSaved, afterSaved, st.FeedbackText.Get())
 	}
 	sD08 := saveVisualPNG(t, "D08_settings_validation_error.png", imgD08, "Settings Validation Error Feedback (Invalid WorkspaceID & Budget)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{

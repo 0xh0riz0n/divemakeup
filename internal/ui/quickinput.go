@@ -68,14 +68,14 @@ var (
 	)
 	quickInputGlassBar = s.Of(
 		s.Width(s.Fill),
-		s.Height(56),
-		s.Padding(s.Pad(0, 14)),
+		s.Height(58),
+		s.Padding(s.Pad(0, 12, 0, 16)),
 		s.Gap(10),
 		s.Align(s.Center),
-		s.Radius(16),
+		s.Radius(999),
 		s.Background(tokGlassSurface),
-		s.BorderWidth(1.5),
-		s.BorderColor(s.LightDark(s.RGBA(14, 165, 233, 0.55), s.RGBA(56, 189, 248, 0.55))),
+		s.BorderWidth(1),
+		s.BorderColor(tokGlassOuterRim),
 		s.Shadow(shadowFloating, shadowGlassRim),
 	)
 	quickInputFieldStyle = s.Of(
@@ -83,14 +83,14 @@ var (
 		s.Padding(s.Pad(4, 6)),
 		s.Background(s.Transparent),
 		s.BorderWidth(0),
-		s.FontSize(14),
+		s.FontSize(15),
 		s.TextColor(tokInkPrimary),
 		s.PlaceholderColor(tokInkMuted),
 	)
 	quickInputSendBtn = s.Of(
-		s.Width(34),
-		s.Height(34),
-		s.Radius(10),
+		s.Width(38),
+		s.Height(38),
+		s.Radius(999),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		ui.GradientFill(gradPrimaryPill),
@@ -176,7 +176,7 @@ func RenderQuickInput(state *QuickInputState) {
 			ui.Box().Style(styleKeycap, s.Cursor(s.CursorPointer)).Label(func() string {
 				return copyFor(state.Lang.Get()).Cancel
 			}).OnClick(closeWin).Children(func() {
-				ui.Text("Esc").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tokInkSecondary))
+				ui.Text("Esc").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokInkSecondary))
 			})
 		})
 

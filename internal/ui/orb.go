@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// OrbState selects the semantic visual energy of Dive Makeup's Living Glacier Glass Orb.
+// OrbState selects the semantic mood of Dive Makeup's flat mascot ("Dive").
 type OrbState int
 
 const (
@@ -19,11 +19,36 @@ const (
 	OrbStopped
 )
 
-// RenderGlacierOrb renders Dive Makeup's signature translucent multi-layered optical glass sphere
-// directly on the GPU canvas with soft outer aura, seamless radial Oklab crystal body, gently
-// orbiting liquid caustic core (zero seam!), soft lower refractive bounce, and pearlescent
-// top-left specular crescent. Respects OS + user ReduceMotion and repaints immediately on state changes.
+// mascotPalette is the flat two-tone body gradient plus face ink for each OrbState. Status is always
+// paired with the LiveBar's text label, never conveyed by color alone.
+type mascotPalette struct {
+	top, bottom, ink, halo s.Color
+}
+
+func mascotColors(st OrbState) mascotPalette {
+	switch st {
+	case OrbListening:
+		return mascotPalette{s.Hex("#5EEAD4"), s.Hex("#0EA5A4"), s.Hex("#06343A"), s.RGBA(20, 184, 166, 0.22)}
+	case OrbExec:
+		return mascotPalette{s.Hex("#FCD34D"), s.Hex("#F59E0B"), s.Hex("#4A2A04"), s.RGBA(245, 158, 11, 0.20)}
+	case OrbSafetyStop:
+		return mascotPalette{s.Hex("#FCA5A5"), s.Hex("#EF4444"), s.Hex("#4C0B0B"), s.RGBA(239, 68, 68, 0.20)}
+	case OrbPaused, OrbStopped:
+		return mascotPalette{s.Hex("#CBD5E1"), s.Hex("#94A3B8"), s.Hex("#1E293B"), s.RGBA(100, 116, 139, 0.14)}
+	default:
+		return mascotPalette{s.Hex("#38BDF8"), s.Hex("#2563EB"), s.Hex("#0B1B4D"), s.RGBA(37, 99, 235, 0.16)}
+	}
+}
+
+// RenderGlacierOrb draws Dive Makeup's flat Fluent-style mascot: a two-tone gradient disc with a simple
+// face whose expression follows the session state (happy arcs when idle, open attentive eyes while
+// listening or acting, sleepy lines when paused/stopped, alert dots on a safety stop). It bobs and blinks
+// gently, listening adds a soft pulsing halo, and every motion freezes under OS or user Reduce Motion.
+// There is no 3D shading, specular highlight, or glass: the character matches the onboarding art.
 func RenderGlacierOrb(size float32, stateFn func() OrbState, reduceMotionFn func() bool) ui.Element {
+	// Reused per mascot instance so the always-visible animation allocates no paths per frame.
+	var eyePaths [2]ui.Path
+	var mouthPath ui.Path
 	el := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if p == nil || r.Empty() {
 			return
@@ -36,152 +61,103 @@ func RenderGlacierOrb(size float32, stateFn func() OrbState, reduceMotionFn func
 		if reduceMotionFn != nil && reduceMotionFn() {
 			reduce = true
 		}
+		pal := mascotColors(st)
 
-		// Compute smooth animation phase (frozen calmly at 0 when ReduceMotion is active).
-		var phase float64
-		if !reduce && (st == OrbIdle || st == OrbListening || st == OrbExec) {
-			sec := float64(p.Now().UnixNano()) / 1e9
-			switch st {
-			case OrbListening:
-				phase = sec * 3.4
-			case OrbExec:
-				phase = sec * 1.9
-			default:
-				phase = sec * 1.1
+		var sec float64
+		animating := !reduce && (st == OrbIdle || st == OrbListening || st == OrbExec)
+		if animating {
+			sec = float64(p.Now().UnixNano()) / 1e9
+			if st == OrbListening {
+				p.AnimationFrame()
+			} else {
+				p.AnimationFrameRate(30) // slow idle bob needs no display-rate repaint
 			}
-			p.AnimationFrame()
 		}
 
-		var cCore, cMid, cDeep, cCaustic, cBounce, cHalo s.Color
+		cx := r.X + r.W*0.5
+		cy := r.Y + r.H*0.5
+		radius := r.W * 0.40
+
+		// Gentle bob (idle/exec) or lively bounce (listening).
+		if animating {
+			amp := float64(r.W) * 0.025
+			freq := 1.6
+			if st == OrbListening {
+				amp = float64(r.W) * 0.035
+				freq = 3.2
+			}
+			cy += float32(math.Sin(sec*freq) * amp)
+		}
+
+		// Soft flat halo: static for idle, breathing while listening.
+		haloR := r.W * 0.5
+		if st == OrbListening && animating {
+			haloR = r.W * float32(0.44+0.06*(0.5+0.5*math.Sin(sec*4.2)))
+		}
+		if st == OrbListening || st == OrbSafetyStop {
+			p.Fill(ui.Rect{X: cx - haloR, Y: r.Y + r.H*0.5 - haloR, W: haloR * 2, H: haloR * 2}, pal.halo, haloR)
+		}
+
+		body := ui.Rect{X: cx - radius, Y: cy - radius, W: radius * 2, H: radius * 2}
+		p.FillGradient(body, ui.LinearGradient{From: pal.top, To: pal.bottom, Angle: 155, Oklab: true}, radius)
+
+		// Face geometry (relative to body).
+		eyeDX := radius * 0.36
+		eyeY := cy - radius*0.04
+		eyeW := radius * 0.26
+		stroke := radius * 0.14
+		if stroke < 1.4 {
+			stroke = 1.4
+		}
+
+		// Blink every ~3.8s for ~140ms when eyes are open.
+		blink := float32(1)
+		if animating && (st == OrbListening || st == OrbExec) {
+			if math.Mod(sec, 3.8) < 0.14 {
+				blink = 0.15
+			}
+		}
+
+		for i, side := range [2]float32{-1, 1} {
+			ex := cx + side*eyeDX
+			switch st {
+			case OrbIdle:
+				// Happy closed arcs (∩).
+				path := eyePaths[i].Reset().MoveTo(ex-eyeW*0.5, eyeY+eyeW*0.22).
+					QuadTo(ex, eyeY-eyeW*0.62, ex+eyeW*0.5, eyeY+eyeW*0.22)
+				p.StrokePath(path, stroke, pal.ink)
+			case OrbPaused, OrbStopped:
+				// Sleepy flat lines.
+				p.Line(ex-eyeW*0.46, eyeY+eyeW*0.1, ex+eyeW*0.46, eyeY+eyeW*0.1, stroke, pal.ink)
+			default:
+				// Open attentive eyes (listening / exec / safety).
+				eh := eyeW * 0.78 * blink
+				if eh < stroke {
+					eh = stroke
+				}
+				ew := eyeW * 0.62
+				if st == OrbSafetyStop {
+					ew *= 0.82
+					eh = eyeW * 0.62
+				}
+				p.Fill(ui.Rect{X: ex - ew*0.5, Y: eyeY - eh*0.5, W: ew, H: eh}, pal.ink, ew*0.5)
+			}
+		}
+
+		// A small mouth only when speaking-ready states need extra expression.
 		switch st {
 		case OrbListening:
-			cCore = s.Hex("#A7F3D0")
-			cMid = s.Hex("#10B981")
-			cDeep = s.Hex("#0284C7")
-			cCaustic = s.RGBA(110, 231, 183, 0.55)
-			cBounce = s.RGBA(56, 189, 248, 0.45)
-			cHalo = s.RGBA(16, 185, 129, 0.26)
-		case OrbExec:
-			cCore = s.Hex("#FEF08A")
-			cMid = s.Hex("#F59E0B")
-			cDeep = s.Hex("#EA580C")
-			cCaustic = s.RGBA(253, 224, 71, 0.50)
-			cBounce = s.RGBA(251, 146, 60, 0.45)
-			cHalo = s.RGBA(245, 158, 11, 0.25)
+			mw := radius * 0.30
+			my := cy + radius*0.34
+			path := mouthPath.Reset().MoveTo(cx-mw*0.5, my).QuadTo(cx, my+mw*0.55, cx+mw*0.5, my)
+			p.StrokePath(path, stroke*0.85, pal.ink)
 		case OrbSafetyStop:
-			cCore = s.Hex("#FECACA")
-			cMid = s.Hex("#EF4444")
-			cDeep = s.Hex("#B91C1C")
-			cCaustic = s.RGBA(252, 165, 165, 0.48)
-			cBounce = s.RGBA(248, 113, 113, 0.40)
-			cHalo = s.RGBA(239, 68, 68, 0.24)
-		case OrbPaused, OrbStopped:
-			cCore = s.Hex("#E2E8F0")
-			cMid = s.Hex("#94A3B8")
-			cDeep = s.Hex("#64748B")
-			cCaustic = s.RGBA(241, 245, 249, 0.42)
-			cBounce = s.RGBA(148, 163, 184, 0.32)
-			cHalo = s.RGBA(100, 116, 139, 0.14)
-		default: // OrbIdle — signature luminous Glacier Sky-to-Cobalt jewel
-			cCore = s.Hex("#BAE6FD")
-			cMid = s.Hex("#0EA5E9")
-			cDeep = s.Hex("#2563EB")
-			cCaustic = s.RGBA(125, 211, 252, 0.56)
-			cBounce = s.RGBA(56, 189, 248, 0.48)
-			cHalo = s.RGBA(14, 165, 233, 0.24)
+			mw := radius * 0.18
+			my := cy + radius*0.38
+			p.Line(cx-mw*0.5, my, cx+mw*0.5, my, stroke*0.85, pal.ink)
 		}
-
-		// Subtle organic breathing scale for living states.
-		breath := float32(0)
-		if !reduce {
-			if st == OrbListening {
-				breath = float32(math.Sin(phase)) * (r.W * 0.04)
-			} else if st == OrbIdle || st == OrbExec {
-				breath = float32(math.Sin(phase)) * (r.W * 0.018)
-			}
-		}
-
-		// 1. Soft diffuse outer aura halo.
-		haloR := r.W * 0.50
-		p.FillRadialGradient(r, ui.RadialGradient{
-			Stops: []ui.GradientStop{
-				{Color: cHalo, At: 0.42},
-				{Color: s.Transparent, At: 1.0},
-			},
-			Center: ui.Point{X: 0.5, Y: 0.5},
-			Radius: haloR,
-		}, haloR)
-
-		// 2. Inset main optical glass sphere (seamless Oklab depth gradient).
-		inset := r.W*0.10 - breath*0.5
-		if inset < 1 {
-			inset = 1
-		}
-		sphere := ui.Rect{
-			X: r.X + inset,
-			Y: r.Y + inset,
-			W: r.W - inset*2,
-			H: r.H - inset*2,
-		}
-		rad := sphere.W * 0.5
-		p.FillRadialGradient(sphere, ui.RadialGradient{
-			Stops: []ui.GradientStop{
-				{Color: cCore, At: 0.0},
-				{Color: cMid, At: 0.56},
-				{Color: cDeep, At: 1.0},
-			},
-			Center: ui.Point{X: 0.34, Y: 0.28},
-			Radius: sphere.W * 0.82,
-			Oklab:  true,
-		}, rad)
-
-		// 3. Seamless orbiting liquid caustic lobe (smooth radial, zero conic seam).
-		cx := float32(0.50 + 0.16*math.Cos(phase))
-		cy := float32(0.50 + 0.16*math.Sin(phase))
-		p.FillRadialGradient(sphere, ui.RadialGradient{
-			Stops: []ui.GradientStop{
-				{Color: cCaustic, At: 0.0},
-				{Color: s.Transparent, At: 0.72},
-			},
-			Center: ui.Point{X: cx, Y: cy},
-			Radius: sphere.W * 0.52,
-		}, rad)
-
-		// 4. Soft lower-right internal caustic bounce glow (creates jewel translucency).
-		p.FillRadialGradient(sphere, ui.RadialGradient{
-			Stops: []ui.GradientStop{
-				{Color: cBounce, At: 0.0},
-				{Color: s.Transparent, At: 0.70},
-			},
-			Center: ui.Point{X: 0.72, Y: 0.78},
-			Radius: sphere.W * 0.42,
-		}, rad)
-
-		// 5. Crisp top-left pearlescent specular glass highlight.
-		specW := sphere.W * 0.46
-		specH := sphere.H * 0.30
-		spec := ui.Rect{
-			X: sphere.X + sphere.W*0.14,
-			Y: sphere.Y + sphere.H*0.11,
-			W: specW,
-			H: specH,
-		}
-		p.FillRadialGradient(spec, ui.RadialGradient{
-			Stops: []ui.GradientStop{
-				{Color: s.RGBA(255, 255, 255, 0.88), At: 0.0},
-				{Color: s.RGBA(255, 255, 255, 0.22), At: 0.62},
-				{Color: s.Transparent, At: 1.0},
-			},
-			Center: ui.Point{X: 0.44, Y: 0.34},
-			Radius: specW * 0.62,
-		}, specH*0.5)
-
-		// 6. Delicate luminous glass rim stroke.
-		p.Border(sphere, s.RGBA(255, 255, 255, 0.72), 1, rad)
 	})
 
-	// Guarantee immediate repaint whenever semantic OrbState or ReduceMotion changes,
-	// including transitions out of non-animating states (OrbSafetyStop / OrbStopped / ReduceMotion).
 	if stateFn != nil {
 		ui.Watch(stateFn, func(_, _ OrbState) {
 			el.Repaint()
@@ -195,7 +171,7 @@ func RenderGlacierOrb(size float32, stateFn func() OrbState, reduceMotionFn func
 	return el
 }
 
-// RenderVoiceWave draws 5 compact vertical pill bars pulsing smoothly while Listening is active.
+// RenderVoiceWave draws 5 compact rounded bars pulsing smoothly while Listening is active.
 func RenderVoiceWave(activeFn func() bool, reduceMotionFn func() bool) ui.Element {
 	el := ui.Box().Style(s.Width(26), s.Height(18), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if p == nil || r.Empty() || activeFn == nil || !activeFn() {
@@ -231,7 +207,7 @@ func RenderVoiceWave(activeFn func() bool, reduceMotionFn func() bool) ui.Elemen
 				W: barW,
 				H: h,
 			}
-			p.Fill(bar, s.Hex("#10B981"), barW*0.5)
+			p.Fill(bar, s.Hex("#0EA5A4"), barW*0.5)
 		}
 	})
 	if activeFn != nil {

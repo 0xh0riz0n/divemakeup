@@ -381,7 +381,13 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		}
 	}
 
-	secrets := mygoadapter.NewSecretStore(config.DefaultServiceID)
+	// --smoke-exit MUST NEVER read or write the real OS Keychain (Codex P1-8).
+	var secrets config.SecretStore
+	if opts.SmokeExit {
+		secrets = config.NewMemorySecretStore()
+	} else {
+		secrets = mygoadapter.NewSecretStore(config.DefaultServiceID)
+	}
 
 	// Production self-pollution scan mode (Pi P0-1):
 	// When --self-pollution-marker=false, use MarkerScanOSExclusionOnly so normal desktop magenta
@@ -629,6 +635,8 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	app.Onboarding.ReduceMotion.Set(initCfg.UI.ReduceMotion)
 	app.SandboxPreview.Theme.Set(initTheme)
 	app.Replay.Theme.Set(initTheme)
+	app.Replay.ReduceMotion.Set(initCfg.UI.ReduceMotion)
+	app.SandboxPreview.ReduceMotion.Set(initCfg.UI.ReduceMotion)
 	app.Settings.ScreenPermStatus.Set(perms.ScreenRecording)
 	app.Settings.MicPermStatus.Set(perms.Microphone)
 	app.Settings.ShowRestartButton.Set(runtime.GOOS == "darwin" && !perms.ScreenGranted())
@@ -823,11 +831,20 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	app.Settings.OnTestConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
 		return app.Core.TestProviderConnection(context.Background(), cfg, draftKey)
 	}
+	app.Settings.OnTestConnectionWithDraft = func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
+		return app.Core.testProviderConnection(context.Background(), cfg, slot, draftKey, excludeDedicated)
+	}
 	app.Settings.OnTestDecisionConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
 		return app.Core.TestDecisionConnection(context.Background(), cfg, draftKey)
 	}
+	app.Settings.OnTestDecisionConnectionWithDraft = func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
+		return app.Core.testDecisionConnection(context.Background(), cfg, slot, draftKey, excludeDedicated)
+	}
 	app.Settings.OnTestPlannerConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
 		return app.Core.TestPlannerConnection(context.Background(), cfg, draftKey)
+	}
+	app.Settings.OnTestPlannerConnectionWithDraft = func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
+		return app.Core.testPlannerConnection(context.Background(), cfg, slot, draftKey, excludeDedicated)
 	}
 	app.Settings.OnSaveKey = func(key config.SecretKey, rawBytes []byte) error {
 		err := app.Core.SaveAPIKey(key, rawBytes)
@@ -843,12 +860,21 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		}
 		return err
 	}
+	app.Settings.OnCheckKey = func(key config.SecretKey) (bool, error) {
+		if key == "" {
+			return false, nil
+		}
+		return app.Core.HasAPIKey(key)
+	}
 	app.Settings.OnProviderChanged = func(key config.SecretKey) bool {
 		if key == "" {
 			return false
 		}
 		has, err := app.Core.HasAPIKey(key)
 		return err == nil && has
+	}
+	if !opts.SmokeExit {
+		app.Settings.refreshAllKeyStatuses()
 	}
 	app.Settings.OnSaveConfig = func(cfg config.Config) error {
 		_, _, err := app.Core.SaveConfig(cfg)
@@ -1005,6 +1031,16 @@ func (a *DesktopApp) broadcastReduceMotion(on bool) {
 	a.Dispatcher.Post(WindowRoleOnboarding, func() {
 		if a.Onboarding != nil && a.Onboarding.ReduceMotion != nil {
 			a.Onboarding.ReduceMotion.Set(on)
+		}
+	})
+	a.Dispatcher.Post(WindowRoleReplay, func() {
+		if a.Replay != nil && a.Replay.ReduceMotion != nil {
+			a.Replay.ReduceMotion.Set(on)
+		}
+	})
+	a.Dispatcher.Post(WindowRoleSandbox, func() {
+		if a.SandboxPreview != nil && a.SandboxPreview.ReduceMotion != nil {
+			a.SandboxPreview.ReduceMotion.Set(on)
 		}
 	})
 }
@@ -1315,8 +1351,11 @@ func (a *DesktopApp) Run() error {
 		applyWindowContentProtection(settingsWin)
 		settingsWin.OnHide(func() {
 			a.settingsVisible.Store(false)
-			if a.Settings != nil && a.Settings.V041 != nil {
-				a.Settings.V041.CancelPendingUpdateCheck()
+			if a.Settings != nil {
+				if a.Settings.V041 != nil {
+					a.Settings.V041.CancelPendingUpdateCheck()
+				}
+				a.Settings.ClearDraft()
 			}
 		})
 		settingsWin.OnClose(func(e *mygo.CloseEvent) {

@@ -101,11 +101,25 @@ func (r *ReplayStore) Reset() (ReplayStep, int, int, bool) {
 	return r.Current()
 }
 
+// ReplayViewStatus is what the Replay timeline is currently able to show.
+type ReplayViewStatus int
+
+const (
+	// ReplayEmpty: no steps recorded (illustrated empty state, no step navigation).
+	ReplayEmpty ReplayViewStatus = iota
+	// ReplayPopulated: at least one step is shown and navigable.
+	ReplayPopulated
+	// ReplayHidden: capture exclusion is unverified, so content stays hidden fail-closed.
+	ReplayHidden
+)
+
 // ReplayUIState holds reactive MyGo Signals for the 100% Native GPU Replay timeline window.
 // All Signal writes MUST occur on the Replay window UI thread via ui.Context.Post (AGENTS.md §3.4).
 type ReplayUIState struct {
 	Lang            *ui.Signal[Language]
 	Theme           *ui.Signal[ThemeMode]
+	ReduceMotion    *ui.Signal[bool]
+	Status          *ui.Signal[ReplayViewStatus]
 	TaskHeader      *ui.Signal[string]
 	StepCounter     *ui.Signal[string]
 	StepDetail      *ui.Signal[string]
@@ -133,7 +147,9 @@ func NewReplayUIState(langSig *ui.Signal[Language], store *ReplayStore) *ReplayU
 	return &ReplayUIState{
 		Lang:            langSig,
 		Theme:           ui.NewSignal(ThemeLight),
-		TaskHeader:      ui.NewSignal(c.ReplayTitle),
+		ReduceMotion:    ui.NewSignal(false),
+		Status:          ui.NewSignal(ReplayEmpty),
+		TaskHeader:      ui.NewSignal(""), // empty = localized default title at render time
 		StepCounter:     ui.NewSignal("0 / 0"),
 		StepDetail:      ui.NewSignal(c.ReplayNoSteps),
 		ExclusionBanner: ui.NewSignal(""),
@@ -159,6 +175,8 @@ func (st *ReplayUIState) EnforceCaptureExclusion() bool {
 	if st.OnSuspendSharing != nil && st.OnSuspendSharing(reason) {
 		return true
 	}
+	// Suspension NOT confirmed: content stays hidden fail-closed and we must not claim sharing paused.
+	st.ExclusionBanner.Set("")
 	return false
 }
 
@@ -168,7 +186,9 @@ func (st *ReplayUIState) EnforceCaptureExclusion() bool {
 func (st *ReplayUIState) RefreshFromStore() bool {
 	c := copyFor(st.Lang.Get())
 	if !st.EnforceCaptureExclusion() {
-		st.TaskHeader.Set(c.ReplayHiddenTitle)
+		st.setStatus(ReplayHidden)
+		// Preserve st.TaskHeader untouched so recovery restores the real task title; RenderReplay
+		// substitutes localized ReplayHiddenTitle whenever Status == ReplayHidden.
 		st.StepCounter.Set("0 / 0")
 		st.StepDetail.Set(c.ReplayHiddenDetail)
 		if st.OnClearOverlay != nil {
@@ -178,6 +198,7 @@ func (st *ReplayUIState) RefreshFromStore() bool {
 	}
 	step, idx, total, ok := st.Store.Current()
 	if !ok {
+		st.setStatus(ReplayEmpty)
 		st.StepCounter.Set("0 / 0")
 		st.StepDetail.Set(c.ReplayNoSteps)
 		if st.OnClearOverlay != nil {
@@ -185,13 +206,9 @@ func (st *ReplayUIState) RefreshFromStore() bool {
 		}
 		return true
 	}
+	st.setStatus(ReplayPopulated)
 	st.StepCounter.Set(fmt.Sprintf("%d / %d", idx+1, total))
-	verStr := c.ReplayUnverified
-	if step.Verified {
-		verStr = c.ReplayVerified
-	}
-	st.StepDetail.Set(fmt.Sprintf("#%d [%s] %s — %s (%s, %.1f ms)",
-		step.Seq, step.ActionKind, step.Summary, step.Outcome, verStr, step.LatencyMS))
+	st.StepDetail.Set(formatReplayStepDetail(c, step))
 	if st.OnProjectAnnotations != nil {
 		st.OnProjectAnnotations(step.Annotations)
 	}
@@ -204,8 +221,8 @@ func ReplayWindowOptions(state *ReplayUIState) mygo.WindowOptions {
 	title := copyFor(state.Lang.Get()).ReplayTitle
 	return mygo.WindowOptions{
 		Title:       title,
-		Width:       580,
-		Height:      270,
+		Width:       640,
+		Height:      360,
 		Hidden:      true,
 		AlwaysOnTop: true,
 		Content:     ui.View(func() { RenderReplay(state) }),
@@ -224,8 +241,8 @@ var (
 	replayShell = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(20),
-		s.Gap(14),
+		s.Padding(s.Pad(22, 24)),
+		s.Gap(16),
 		s.Background(tokCanvas),
 	)
 	replayRow = s.Of(
@@ -251,45 +268,55 @@ func RenderReplay(state *ReplayUIState) {
 	if state.OnContext != nil {
 		state.OnContext(ctx)
 	}
+	bindReduceMotion(ctx, state.ReduceMotion)
+	ui.Watch(state.Lang.Get, func(_, _ Language) { state.relocalize() })
 
 	ui.Column().Style(replayShell).Children(func() {
 		// Header Row
 		ui.Row().Style(replayRow).Children(func() {
 			renderIconTile(iconPlay, tokAccentSoft, tokAccent)
-			ui.Text(state.TaskHeader).Style(stylePageTitle, s.Grow(1))
+			ui.Text(func() string {
+				if state.Status != nil && state.Status.Get() == ReplayHidden {
+					return copyFor(state.Lang.Get()).ReplayHiddenTitle
+				}
+				if h := strings.TrimSpace(state.TaskHeader.Get()); h != "" {
+					return h
+				}
+				return copyFor(state.Lang.Get()).ReplayTitle
+			}).Style(stylePageTitle, s.Grow(1))
 			renderStatusPill(func() string { return state.StepCounter.Get() }, func() statusTone { return toneAccent })
 		})
 
-		// Ceramic Step Detail Card
-		ui.Column().Style(styleCard, s.Grow(1)).Children(func() {
-			ui.Text(state.StepDetail).Style(s.FontSize(14), s.TextColor(tokInkPrimary))
+		// Step detail card; an illustrated empty state when nothing has been recorded yet.
+		ui.Column().Style(styleCard, s.Grow(1), s.Justify(s.Center)).Children(func() {
 			ui.Dynamic(func() {
-				if warn := strings.TrimSpace(state.ExclusionBanner.Get()); warn != "" {
+				if state.isEmpty() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), motionPageEnter).Children(func() {
+						renderArt(artEmptyReplay, 156, 130)
+						ui.Text(copyFor(state.Lang.Get()).ReplayNoSteps).Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary), s.TextAlign(s.Center))
+					})
+					return
+				}
+				detail := state.StepDetail.Get()
+				if state.Status != nil && state.Status.Get() == ReplayHidden {
+					detail = copyFor(state.Lang.Get()).ReplayHiddenDetail
+				}
+				ui.Text(detail).Style(s.FontSize(15), s.LineHeight(1.5), s.TextColor(tokInkPrimary))
+			})
+			ui.Dynamic(func() {
+				if strings.TrimSpace(state.ExclusionBanner.Get()) != "" {
+					// Localized at render time so a language switch never leaves a stale warning.
+					warn := copyFor(state.Lang.Get()).ReplayExclusionWarn
 					renderGlacierDivider()
-					ui.Text(warn).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokStatusWarnFg))
+					ui.Text(warn).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokStatusWarnFg))
 				}
 			})
 		})
 
 		// Clean Playback Controls Row
 		ui.Row().Style(replayRow).Children(func() {
-			ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).OnClick(func() {
-				state.Store.Prev()
-				state.RefreshFromStore()
-			}).Children(func() {
-				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
-			})
-			ui.Row().Style(stylePrimaryPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayNext }).OnClick(func() {
-				state.Store.Next()
-				state.RefreshFromStore()
-			}).Children(func() {
-				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayNext }).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
-			})
-			ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayReset }).OnClick(func() {
-				state.Store.Reset()
-				state.RefreshFromStore()
-			}).Children(func() {
-				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayReset }).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+			ui.Show(state.hasSteps, func() {
+				state.renderStepNav()
 			})
 			ui.Spacer()
 			ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayClose }).OnClick(func() {
@@ -300,8 +327,71 @@ func RenderReplay(state *ReplayUIState) {
 					state.OnClose()
 				}
 			}).Children(func() {
-				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayClose }).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayClose }).Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 			})
+		})
+	})
+}
+
+func formatReplayStepDetail(c Copy, step ReplayStep) string {
+	verStr := c.ReplayUnverified
+	if step.Verified {
+		verStr = c.ReplayVerified
+	}
+	return fmt.Sprintf("#%d [%s] %s — %s (%s, %.1f ms)",
+		step.Seq, step.ActionKind, step.Summary, step.Outcome, verStr, step.LatencyMS)
+}
+
+// relocalize re-renders only the localized parts of the current step (no capture checks, no overlay
+// projection) after a language switch; hidden and empty states are localized at render time.
+func (st *ReplayUIState) relocalize() {
+	if st.Status == nil || st.Status.Peek() != ReplayPopulated || st.Store == nil {
+		return
+	}
+	if step, _, _, ok := st.Store.Current(); ok {
+		st.StepDetail.Set(formatReplayStepDetail(copyFor(st.Lang.Peek()), step))
+	}
+}
+
+func (st *ReplayUIState) setStatus(v ReplayViewStatus) {
+	if st.Status == nil {
+		st.Status = ui.NewSignal(v)
+		return
+	}
+	st.Status.Set(v)
+}
+
+// isEmpty reports whether the timeline currently has no recorded steps to show.
+func (st *ReplayUIState) isEmpty() bool {
+	return st.Status != nil && st.Status.Get() == ReplayEmpty
+}
+
+// hasSteps reports whether step navigation is meaningful (populated and not hidden fail-closed).
+func (st *ReplayUIState) hasSteps() bool {
+	return st.Status != nil && st.Status.Get() == ReplayPopulated
+}
+
+// renderStepNav draws the Previous / Next / Reset playback controls.
+func (st *ReplayUIState) renderStepNav() {
+	state := st
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).OnClick(func() {
+			state.Store.Prev()
+			state.RefreshFromStore()
+		}).Children(func() {
+			ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayPrev }).Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+		})
+		ui.Row().Style(stylePrimaryPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayNext }).OnClick(func() {
+			state.Store.Next()
+			state.RefreshFromStore()
+		}).Children(func() {
+			ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayNext }).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
+		})
+		ui.Row().Style(styleGhostPillBtn).Label(func() string { return copyFor(state.Lang.Get()).ReplayReset }).OnClick(func() {
+			state.Store.Reset()
+			state.RefreshFromStore()
+		}).Children(func() {
+			ui.Text(func() string { return copyFor(state.Lang.Get()).ReplayReset }).Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
 		})
 	})
 }

@@ -232,11 +232,14 @@ func ApplyProfile(base Config, id ProfileID) Config {
 		cfg.Speech.STTProvider = SpeechSTTLocalWhisper
 		cfg.Speech.STTBaseURL = DefaultSTTBaseURL
 		cfg.Speech.STTModel = DefaultSTTModel
+		cfg.Speech.TTSEnabled = false
+		cfg.Speech.TTSProvider = SpeechTTSNone
 		cfg.Planner.Enabled = true
 		cfg.Planner.Protocol = CustomProtocolOpenAI
 		cfg.Planner.BaseURL = "http://127.0.0.1:11434/v1"
 		cfg.Planner.Model = "qwen2.5:14b"
 		cfg.Planner.DisableThinking = true
+		cfg.Fallback.Enabled = false
 	case ProfileHybridValue:
 		cfg.Provider.Active = ProviderQwen
 		cfg.Provider.QwenModel = DefaultQwenModel
@@ -280,6 +283,84 @@ func ApplyProfile(base Config, id ProfileID) Config {
 		cfg.Fallback.Enabled = false
 	}
 	return cfg
+}
+
+// DetectProfile checks whether cfg's effective model, decision, grounding, speech, planner, and
+// fallback fields exactly match one of the 4 built-in presets, returning "" (custom) if any field diverges.
+func DetectProfile(cfg Config) ProfileID {
+	for _, pid := range []ProfileID{
+		ProfileOfflineTutor,
+		ProfileLocalPrivacy,
+		ProfileHybridValue,
+		ProfileCloudFlagship,
+	} {
+		expected := ApplyProfile(cfg, pid)
+		if profileFieldsEqual(cfg, expected, pid) {
+			return pid
+		}
+	}
+	return ""
+}
+
+func profileFieldsEqual(a, b Config, pid ProfileID) bool {
+	if a.Provider.Active != b.Provider.Active {
+		return false
+	}
+	switch pid {
+	case ProfileOfflineTutor:
+		return a.Decision.EffectiveStrategy() == DecisionStrategyLocalOnly &&
+			a.Decision.EffectiveBackend() == DecisionBackendLocal &&
+			a.Decision.EffectiveVerifyMode() == VerifyModeOSOnly &&
+			!a.Grounding.Enabled &&
+			!a.Speech.STTEnabled &&
+			!a.Speech.TTSEnabled &&
+			!a.Planner.Enabled &&
+			!a.Fallback.Enabled
+	case ProfileLocalPrivacy:
+		return a.Provider.EffectiveCustomProtocol() == b.Provider.EffectiveCustomProtocol() &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Provider.CustomBaseURL), "/"), strings.TrimRight(b.Provider.CustomBaseURL, "/")) &&
+			strings.TrimSpace(a.Provider.CustomModel) == b.Provider.CustomModel &&
+			a.Provider.DisableThinking == b.Provider.DisableThinking &&
+			a.Decision.EffectiveBackend() == DecisionBackendLocal &&
+			a.Decision.EffectiveVerifyMode() == VerifyModeOSOnly &&
+			a.Grounding.Enabled &&
+			a.Grounding.EffectiveMode() == b.Grounding.EffectiveMode() &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Grounding.BaseURL), "/"), strings.TrimRight(b.Grounding.BaseURL, "/")) &&
+			strings.TrimSpace(a.Grounding.Model) == b.Grounding.Model &&
+			a.Speech.STTEnabled &&
+			a.Speech.EffectiveSTTProvider() == SpeechSTTLocalWhisper &&
+			IsLoopbackEndpoint(a.Speech.STTBaseURL) &&
+			(!a.Speech.TTSEnabled || (a.Speech.EffectiveTTSProvider() == SpeechTTSLocalHTTP && IsLoopbackEndpoint(a.Speech.TTSBaseURL))) &&
+			a.Planner.Enabled &&
+			a.Planner.EffectiveProtocol() == b.Planner.EffectiveProtocol() &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Planner.BaseURL), "/"), strings.TrimRight(b.Planner.BaseURL, "/")) &&
+			strings.TrimSpace(a.Planner.Model) == b.Planner.Model &&
+			!a.Fallback.Enabled
+	case ProfileHybridValue:
+		return a.Provider.ActiveModel() == b.Provider.ActiveModel() &&
+			a.Decision.EffectiveStrategy() == DecisionStrategyHybrid &&
+			a.Decision.EffectiveBackend() == DecisionBackendStructured &&
+			a.Decision.EffectiveVerifyMode() == VerifyModeOSThenVLM &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Decision.StructuredURL), "/"), strings.TrimRight(b.Decision.StructuredURL, "/")) &&
+			strings.TrimSpace(a.Decision.StructuredModel) == b.Decision.StructuredModel &&
+			a.Planner.Enabled &&
+			a.Planner.EffectiveProtocol() == b.Planner.EffectiveProtocol() &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Planner.BaseURL), "/"), strings.TrimRight(b.Planner.BaseURL, "/")) &&
+			strings.TrimSpace(a.Planner.Model) == b.Planner.Model
+	case ProfileCloudFlagship:
+		return a.Provider.ActiveModel() == b.Provider.ActiveModel() &&
+			a.Decision.EffectiveStrategy() == DecisionStrategyHybrid &&
+			a.Decision.EffectiveBackend() == DecisionBackendOpenAI &&
+			a.Decision.EffectiveVerifyMode() == VerifyModeDualBrainBlind &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Decision.OpenAIURL), "/"), strings.TrimRight(b.Decision.OpenAIURL, "/")) &&
+			strings.TrimSpace(a.Decision.OpenAIModel) == b.Decision.OpenAIModel &&
+			a.Planner.Enabled &&
+			a.Planner.EffectiveProtocol() == b.Planner.EffectiveProtocol() &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Planner.BaseURL), "/"), strings.TrimRight(b.Planner.BaseURL, "/")) &&
+			strings.TrimSpace(a.Planner.Model) == b.Planner.Model
+	default:
+		return false
+	}
 }
 
 // KeyPrefixMismatch reports an anti-footgun mismatch when a user pastes an API key belonging to a

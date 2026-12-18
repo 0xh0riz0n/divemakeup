@@ -152,7 +152,7 @@ func TestV026ProbeInvalidationOnSwitchAndClearDraft(t *testing.T) {
 		return 42 * time.Millisecond, nil
 	}
 
-	tt := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
+	tt := mygoui.NewTester(func() { RenderSettings(st) }, 920, 640)
 	defer tt.Close()
 	tt.Frame()
 
@@ -245,7 +245,7 @@ func TestV026ClearSavedKeyInvalidatesProbeAndSignaturesExcludeSecret(t *testing.
 		return 25 * time.Millisecond, nil
 	}
 
-	tt := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
+	tt := mygoui.NewTester(func() { RenderSettings(st) }, 920, 640)
 	defer tt.Close()
 	tt.Frame()
 

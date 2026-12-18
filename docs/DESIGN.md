@@ -1,43 +1,69 @@
-# Dive Makeup Design System (`Glacier Ceramic & Liquid Glass`)
+# Dive Makeup Design System (`Glacier Fluent`)
 
-## 1. Visual Philosophy
+## 1. Direction
 
-Dive Makeup is a calm, luminous native desktop companion built on **MyGo v1.0 Native GPU UI**. Its visual identity follows **Glacier Ceramic & Liquid Glass** — pairing abundant ceramic light surfaces (`#F4F8FD` / `#FFFFFF`) with real GPU-accelerated Liquid Glass floating surfaces (`github.com/egoist/mygo/plugins/glass`) and a living cyan-cobalt optical voice orb (`#38BDF8 → #0284C7 → #2563EB`).
+Dive Makeup is a calm, light-first desktop companion built on **MyGo v1.0 Native GPU UI**. v0.4.2 replaces the old
+3D "glass orb" look with **Glacier Fluent**, a hybrid of three materials, each used where it does its job best:
 
-- **Light-First Ceramic Craft**: Default theme is crisp, airy daylight Glacier Ceramic (zero heavy dark boxes). Users can switch cleanly between **Light**, **Dark**, and **System** in Control Center -> General.
-- **Zero Small-Text Clutter**:
-  - Eliminate engineering jargon and parenthetical disclaimers (`BYOK`, `DNS label`, `config.json`, raw enum names like `unknown`/`mock`/`cn`).
-  - Maintain a strict 3-tier type scale: Page Title (`20px` Semibold), Section Title (`13px` Semibold), Body/Control (`14px` Regular/Medium), with `12px` reserved strictly for concise status pills and keyboard caps.
-  - Show only contextually relevant controls (progressive disclosure: selecting Offline Practice hides cloud region/key inputs; secondary LiveBar actions live cleanly inside the `•••` popover).
-  - Reserve generous whitespace (`24–28px` canvas margin, `18–20px` card padding, `12–20px` vertical rhythm).
+| Surface | Material | Why |
+| --- | --- | --- |
+| Illustrations (Onboarding, empty states, practice sheets) and sidebar icons | **Fluent 2 flat-layered color art** | Crisp at any size, warm, light/dark-neutral |
+| Floating layers on the user's desktop (LiveBar, QuickInput, menus) | **Liquid Glass** via `plugins/glass` (falls back to opaque when the OS reduces transparency) | Reads as part of the OS, never a heavy box |
+| Control Center, Onboarding window, Replay, Sandbox | **Solid ceramic**: white cards, 1px hairlines | Long reading sessions need contrast, not translucency |
 
-## 2. Semantic Tokens (`internal/ui/theme.go`)
+The brand character is **Dive**, a flat two-tone blue mascot (sky `#38BDF8` → cobalt `#2563EB`). It appears in every
+illustration and, painted live on the GPU, as the LiveBar status mascot whose face follows the session state. There is
+no 3D shading, specular highlight or glass sphere anywhere.
 
-| Token | Glacier Light (Default) | Deep Glacier (Dark) | Role |
+## 2. Principles
+
+- **Few, larger words.** Four type tiers only: Display 26 (page titles) · Title 16 (section/card titles) · Body 14 ·
+  Caption 12 (status pills and keycaps only). Nothing smaller than 12. No engineering jargon in labels.
+- **One container per idea.** Resting cards declare elevation with a hairline border only (no ghost shadow). Shadows
+  are reserved for things that float or are selected.
+- **Progressive disclosure.** Each page leads with its primary action; advanced fields sit below.
+- **Every empty state is designed.** Replay without steps, missing permission, offline mode all show Dive + one line.
+- **Motion with a purpose.** A 160 ms ease-out on state changes (hover, selection, progress) and one 260 ms page entrance
+  (fade + 6px rise) when a Control Center tab or Onboarding step changes. The mascot bobs, blinks and breathes; all of
+  it freezes under OS or in-app Reduce Motion (opacity still cross-fades).
+
+## 3. Tokens (`internal/ui/theme.go`)
+
+| Token | Light | Dark | Role |
 | --- | --- | --- | --- |
-| `Canvas` | `#F4F8FD` | `#0B1220` | Primary window canvas |
-| `Sidebar` | `#EBF2FA` | `#0F172A` | Control Center left navigation well |
-| `Surface` | `#FFFFFF` | `#162033` | Elevated cards & form panels |
-| `SurfaceSubtle` | `#F1F6FC` | `#1E293B` | Segmented wells, icon badges, keycaps |
-| `Border` | `#DCE6F2` | `#243247` | Hairline 1px card & divider stroke |
-| `Accent` | `#0284C7` → `#2563EB` | `#38BDF8` → `#3B82F6` | Primary CTAs, selected outlines, orb |
-| `InkPrimary` | `#0F172A` | `#F8FAFC` | Headings & primary control labels |
-| `InkSecondary` | `#475569` | `#CBD5E1` | Section labels & subtitles |
-| `InkMuted` | `#64748B` | `#94A3B8` | Placeholders, version tag, tertiary actions |
-| `StatusOK` | `#ECFDF5` / `#059669` | `rgba(16,185,129,0.18)` / `#34D399` | Granted, listening, passed |
-| `StatusWarn` | `#FFFBEB` / `#D97706` | `rgba(245,158,11,0.18)` / `#FBBF24` | Restart required, paused, warning |
-| `StatusDanger` | `#FEF2F2` / `#DC2626` | `rgba(239,68,68,0.18)` / `#F87171` | Stop, safety pause, error |
+| `Canvas` | `#F5F8FC` | `#0D1424` | Window background |
+| `Sidebar` | `#EEF3FA` | `#101A2D` | Control Center navigation |
+| `Surface` | `#FFFFFF` | `#152036` | Cards, inputs |
+| `Border` | `#E1E8F2` | `#22314C` | 1px hairlines |
+| `InkPrimary` / `InkSecondary` / `InkMuted` | `#0E1A33` / `#46566E` / `#5B6B82` | `#F3F6FB` / `#C5D0E0` / `#9AA9C0` | Text tiers |
+| `Accent` | `#2563EB` | `#60A5FA` | Primary actions, selection |
+| `Status OK / Warn / Danger` | `#059669` / `#D97706` / `#DC2626` | `#34D399` / `#FBBF24` / `#F87171` | Always paired with text |
 
-## 3. Core Surfaces
+Mascot moods (`internal/ui/orb.go`): idle = blue + happy arcs · listening = teal + open eyes + smile + breathing halo ·
+acting = amber + open eyes · safety stop = red + alert dots · paused/stopped = slate + sleepy lines.
 
-1. **Floating Single-Row LiveBar (`480×54` default)**: Translucent Liquid Glass capsule with living Glacier Orb + concise status (drag region), single primary CTA pill (`Start Live` / `Hold to Talk` / `Stop`), circular Type icon button, and `•••` popover menu. Dynamically expands with smooth frosted AI subtitle or compact issue card — zero idle click-trap.
-2. **Unified Control Center (`780×560`)**: macOS System Settings architecture with a `200px` 6-item icon sidebar (`General`, `Models & Keys`, `Screen & Permissions`, `Voice`, `Privacy & Budget`, `Practice & Replay`) so every setting, permission check, display selector, shortcut guide, and sandbox lives in one obvious home.
-3. **Minimalist Onboarding Wizard (`640×480`)**: Top 4-segment progress bar, centered 60px Living Glacier Orb, single centered white focus card, and one unmistakable primary CTA.
-4. **QuickInput Command Bar (`520×68`)**: Centered Spotlight-style frosted glass command bar with glowing sky rim, brand lens icon, `↵` send pill, and `Esc` keycap.
-5. **Replay & Sandbox Preview**: Unified into the same Glacier Ceramic light language with crisp borders and zero harsh dark chrome.
+## 4. Surfaces
 
-## 4. Accessibility, Motion & Security Invariants
+1. **LiveBar (`520×66`)**: Liquid Glass capsule, Dive mascot + status (drag handle), one primary pill, Stop, Ask, `•••`.
+2. **Control Center (`920×640`)**: 236px sidebar with Fluent color icons, Display-size page titles, full-width segmented
+   sub-navigation, 2×2 equal provider tiles, sticky footer with Close / Save.
+3. **Onboarding (`680×600`)**: progress segments, a Dive illustration per step, one headline, one sentence, one primary CTA.
+4. **QuickInput (`540×108`)**: pill-shaped Liquid Glass command bar with round send button.
+5. **Replay (`640×360`)** and **Practice Sandbox (`860×580`)**: illustrated empty state; practice sheets show their art in
+   a region that never overlaps a graded target.
+6. **Isolated approval (`dive-approval`)**: intentionally keeps a distinct dark "security slate + amber" identity so a
+   model-driven overlay can never imitate it.
 
-- Every animated orb/wave respects both OS `Painter.ReduceMotion()` and the user's Control Center `Reduce Motion` toggle.
-- `plugins/glass` automatically degrades to crisp opaque ceramic surfaces when OS Reduce Transparency is enabled.
-- All security boundaries (`AGENTS.md` §2–§3: Zero-MyGo Core, M1 Read-Only AST Gates, `SetContentProtection(true)` on every UI window, UI main-thread Signal writes) remain strictly enforced.
+## 5. Assets (`internal/ui/assets`, ~1.6 MB)
+
+Original Clean-Room art generated for this project (Apache-2.0) with GPT Image 2.5 via the maintainer's image gateway,
+then trimmed and stored as full-RGBA PNG (palette quantisation visibly banded the gradients). Decoded lazily and never
+load-bearing for any control or safety path. No third-party logos are used; providers are shown with original glyphs.
+
+## 6. Accessibility, Motion & Security Invariants
+
+- Body text ≥ 4.5:1 contrast in both themes; status is never color-only.
+- Every animation respects `Painter.ReduceMotion()` and the in-app Reduce Motion toggle.
+- `plugins/glass` degrades to opaque surfaces when the OS reduces transparency.
+- All `AGENTS.md` boundaries (Zero-MyGo core, M1 read-only AST gates, `SetContentProtection(true)` plus capture-side
+  exclusion, UI main-thread Signal writes) are unchanged by this redesign.

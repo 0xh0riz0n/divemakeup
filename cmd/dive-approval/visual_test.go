@@ -243,6 +243,10 @@ func TestVisualDomainH_ApprovalWindowAndTimingMatrix(t *testing.T) {
 	// Release-to-Click > 250ms must fail!
 	m.MarkShown()
 	now = now.Add(360 * time.Millisecond)
+	tt.Frame()
+	if !m.ApproveArmed() {
+		t.Fatal("TC-H03: approval must be armed after fresh show + frame + 360ms before testing >250ms release expiry")
+	}
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerPress, Button: 0})
 	m.HandleApprovePointer(mygoui.PointerEvent{Kind: mygoui.PointerRelease, Button: 0})
 	now = now.Add(260 * time.Millisecond)

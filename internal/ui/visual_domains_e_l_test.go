@@ -646,14 +646,14 @@ func TestVisualDomainI_ReplayWindowStates(t *testing.T) {
 	}
 	st.OnClearOverlay = func() { _ = ovStore.Apply(1, dsl.AnnotationCommand{Op: dsl.AnnotClear}) }
 
-	tt := newVisualTester(t, func() { RenderReplay(st) }, 560, 260)
+	tt := newVisualTester(t, func() { RenderReplay(st) }, 640, 360)
 
 	// TC-I01: Empty state
 	t0 := time.Now()
 	if !st.RefreshFromStore() {
 		t.Fatal("TC-I01: expected refresh true when exclusion verified")
 	}
-	imgI01 := rasterizeFrame(t, tt, 560, 260)
+	imgI01 := rasterizeFrame(t, tt, 640, 360)
 	sI01 := saveVisualPNG(t, "I01_replay_empty.png", imgI01, "ReplayWindow Initial Empty State", true)
 	writeVisualCaseRecord(t, visualCaseRecord{
 		CaseID: "TC-I01", Domain: "I", Title: "ReplayWindow 初始空态",
@@ -673,11 +673,11 @@ func TestVisualDomainI_ReplayWindowStates(t *testing.T) {
 	})
 	st.TaskHeader.Set("Deploy Audit Task (task-vis-1)")
 	st.RefreshFromStore()
-	imgI02a := rasterizeFrame(t, tt, 560, 260)
+	imgI02a := rasterizeFrame(t, tt, 640, 360)
 	if err := tt.Click(copyFor(LangZH).ReplayNext); err != nil {
 		t.Fatalf("TC-I02 click Next: %v", err)
 	}
-	imgI02b := rasterizeFrame(t, tt, 560, 260)
+	imgI02b := rasterizeFrame(t, tt, 640, 360)
 	if st.StepCounter.Get() != "2 / 2" {
 		t.Fatalf("TC-I02: expected 2 / 2, got %q", st.StepCounter.Get())
 	}
@@ -707,7 +707,7 @@ func TestVisualDomainI_ReplayWindowStates(t *testing.T) {
 	if !st.RefreshFromStore() {
 		t.Fatal("TC-I03: expected RefreshFromStore=true when sharing suspension confirmed")
 	}
-	imgI03 := rasterizeFrame(t, tt, 560, 260)
+	imgI03 := rasterizeFrame(t, tt, 640, 360)
 	if st.ExclusionBanner.Get() == "" || strings.Contains(st.TaskHeader.Get(), "(Hidden)") {
 		t.Fatalf("TC-I03: expected amber warning with visible task, banner=%q header=%q", st.ExclusionBanner.Get(), st.TaskHeader.Get())
 	}
@@ -727,10 +727,10 @@ func TestVisualDomainI_ReplayWindowStates(t *testing.T) {
 	if st.RefreshFromStore() {
 		t.Fatal("TC-I04: expected RefreshFromStore=false when exclusion unverified & sharing unconfirmed")
 	}
-	imgI04 := rasterizeFrame(t, tt, 560, 260)
+	imgI04 := rasterizeFrame(t, tt, 640, 360)
 	cZH := copyFor(LangZH)
-	if st.TaskHeader.Get() != cZH.ReplayHiddenTitle || st.StepDetail.Get() != cZH.ReplayHiddenDetail {
-		t.Fatalf("TC-I04: expected safe hidden placeholder, got header=%q detail=%q", st.TaskHeader.Get(), st.StepDetail.Get())
+	if st.Status.Get() != ReplayHidden || st.StepDetail.Get() != cZH.ReplayHiddenDetail || !tt.HasText(cZH.ReplayHiddenTitle) || !tt.HasText(cZH.ReplayHiddenDetail) || tt.HasText("task-vis-1") {
+		t.Fatalf("TC-I04: expected safe hidden placeholder without leaking task header, status=%v texts=%v", st.Status.Get(), tt.Texts())
 	}
 	sI04 := saveVisualPNG(t, "I04_replay_exclusion_blocked_placeholder.png", imgI04, "ReplayWindow Fail-Closed Blocked (Sensitive Content Replaced by Safe Placeholder)", true)
 	writeVisualCaseRecord(t, visualCaseRecord{

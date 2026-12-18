@@ -604,7 +604,7 @@ func TestGlacierControlCenterTabsThemeAndPersistence(t *testing.T) {
 	var themeEvents []ThemeMode
 	st.OnThemeChange = func(m ThemeMode) { themeEvents = append(themeEvents, m) }
 
-	tt := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
+	tt := mygoui.NewTester(func() { RenderSettings(st) }, 920, 640)
 	defer tt.Close()
 
 	c := copyFor(LangZH)

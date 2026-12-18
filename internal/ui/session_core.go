@@ -228,17 +228,16 @@ func DefaultProviderBuilder(policy config.SessionPolicy, secrets config.SecretRe
 				BaseURL: spCfg.STTBaseURL,
 				Model:   spCfg.STTModel,
 				APIKeyFunc: func() ([]byte, error) {
-					if secrets == nil {
-						return nil, config.ErrSecretNotFound
-					}
-					if k, err := secrets.Get(config.SecretKeySTTAPIKey); err == nil && len(k) > 0 {
-						return k, nil
+					var fallbacks []config.SecretKey
+					if vf := config.VendorFallbackSecretKeyForURL(spCfg.STTBaseURL); vf != "" {
+						fallbacks = append(fallbacks, vf)
 					}
 					// Pi P1-2: ONLY reuse Custom primary key if host strictly matches (never leak cross-vendor keys!).
 					if customHost != "" && sttHost == customHost {
-						return secrets.Get(config.SecretKeyCustomAPIKey)
+						fallbacks = append(fallbacks, config.SecretKeyCustomAPIKey)
 					}
-					return nil, config.ErrSecretNotFound
+					k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeySTTAPIKey, fallbacks...)
+					return k, err
 				},
 			}); err == nil {
 				sttClient = c
@@ -253,21 +252,23 @@ func DefaultProviderBuilder(policy config.SessionPolicy, secrets config.SecretRe
 				Voice:   spCfg.TTSVoice,
 				Speed:   spCfg.TTSSpeed,
 				APIKeyFunc: func() ([]byte, error) {
-					if secrets == nil {
-						return nil, config.ErrSecretNotFound
-					}
-					if k, err := secrets.Get(config.SecretKeyTTSAPIKey); err == nil && len(k) > 0 {
-						return k, nil
+					var fallbacks []config.SecretKey
+					if vf := config.VendorFallbackSecretKeyForURL(spCfg.TTSBaseURL); vf != "" {
+						fallbacks = append(fallbacks, vf)
 					}
 					// Pi P1-2: ONLY reuse Custom primary key if host strictly matches.
 					if customHost != "" && ttsHost == customHost {
-						return secrets.Get(config.SecretKeyCustomAPIKey)
+						fallbacks = append(fallbacks, config.SecretKeyCustomAPIKey)
 					}
-					return nil, config.ErrSecretNotFound
+					k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyTTSAPIKey, fallbacks...)
+					return k, err
 				},
 			}); err == nil {
 				ttsClient = c
 			}
+		}
+		if fb := config.VendorFallbackSecretKeyForURL(policy.Endpoint()); fb != "" {
+			secrets = customPrimarySecretReader{base: secrets, fallback: fb}
 		}
 		return customprov.NewProvider(customprov.Options{
 			Secrets:         secrets,
@@ -279,6 +280,66 @@ func DefaultProviderBuilder(policy config.SessionPolicy, secrets config.SecretRe
 		})
 	default:
 		return nil, fmt.Errorf("session: unsupported provider %q", policy.Provider())
+	}
+}
+
+type customPrimarySecretReader struct {
+	base     config.SecretReader
+	fallback config.SecretKey
+}
+
+func (r customPrimarySecretReader) Get(key config.SecretKey) ([]byte, error) {
+	if key == config.SecretKeyCustomAPIKey && r.fallback != "" {
+		k, _, err := config.ResolveSecretWithFallback(r.base, key, r.fallback)
+		return k, err
+	}
+	return r.base.Get(key)
+}
+
+func (r customPrimarySecretReader) Has(key config.SecretKey) (bool, error) {
+	if key == config.SecretKeyCustomAPIKey && r.fallback != "" {
+		ok, _, err := config.HasSecretWithFallback(r.base, key, r.fallback)
+		return ok, err
+	}
+	return r.base.Has(key)
+}
+
+type probeSecretReader struct {
+	base       config.SecretReader
+	overlay    map[config.SecretKey][]byte
+	blockedKey config.SecretKey
+}
+
+func (p *probeSecretReader) Get(key config.SecretKey) ([]byte, error) {
+	if raw, ok := p.overlay[key]; ok {
+		return bytes.Clone(raw), nil
+	}
+	if p.blockedKey != "" && key == p.blockedKey {
+		return nil, config.ErrSecretNotFound
+	}
+	if p.base == nil {
+		return nil, config.ErrSecretNotFound
+	}
+	return p.base.Get(key)
+}
+
+func (p *probeSecretReader) Has(key config.SecretKey) (bool, error) {
+	if raw, ok := p.overlay[key]; ok {
+		return len(raw) > 0, nil
+	}
+	if p.blockedKey != "" && key == p.blockedKey {
+		return false, nil
+	}
+	if p.base == nil {
+		return false, nil
+	}
+	return p.base.Has(key)
+}
+
+func (p *probeSecretReader) zero() {
+	for k, v := range p.overlay {
+		config.ZeroBytes(v)
+		delete(p.overlay, k)
 	}
 }
 
@@ -425,11 +486,12 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 		eng, err := decision.NewGeminiDecisionEngine(decision.GeminiDecisionOptions{
 			Model: cfg.ActiveModel(),
 			Secret: func() ([]byte, error) {
-				if k, err := secrets.Get(config.SecretKeyDecisionGeminiAPIKey); err == nil && len(k) > 0 {
-					return k, nil
-				}
-				// Seamless fallback to main Gemini Live key if user did not set a separate Decision key.
-				return secrets.Get(config.SecretKeyGeminiAPIKey)
+				k, _, err := config.ResolveSecretWithFallback(
+					secrets,
+					config.SecretKeyDecisionGeminiAPIKey,
+					config.FallbackSecretKeyForDecision(cfg),
+				)
+				return k, err
 			},
 		})
 		if err != nil {
@@ -466,6 +528,7 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 		if !strings.HasSuffix(ep, "/chat/completions") {
 			ep = strings.TrimRight(ep, "/") + "/chat/completions"
 		}
+		fb := config.FallbackSecretKeyForDecision(cfg)
 		secretFn := func() ([]byte, error) {
 			if secrets == nil {
 				if config.IsLoopbackEndpoint(ep) {
@@ -473,7 +536,7 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 				}
 				return nil, config.ErrSecretStoreUnsupported
 			}
-			k, err := secrets.Get(config.SecretKeyDecisionCustomAPIKey)
+			k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyDecisionCustomAPIKey, fb)
 			if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
 				return nil, nil
 			}
@@ -495,7 +558,7 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 		if err != nil {
 			return nil, err
 		}
-		isOfficialOpenAIHost := normalizedHostFromURL(ep) == "api.openai.com"
+		fb := config.FallbackSecretKeyForDecision(cfg)
 		eng, err := decision.NewOpenAIDecisionEngine(decision.OpenAIDecisionOptions{
 			Name:        "openai_decisions",
 			BaseURL:     ep,
@@ -508,19 +571,11 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 					}
 					return nil, config.ErrSecretStoreUnsupported
 				}
-				if k, err := secrets.Get(config.SecretKeyDecisionOpenAIAPIKey); err == nil && len(k) > 0 {
-					return k, nil
-				}
-				// Pi P1-3: ONLY fall back to primary OpenAI key when targeting official api.openai.com!
-				if isOfficialOpenAIHost {
-					if k, err := secrets.Get(config.SecretKeyOpenAIAPIKey); err == nil && len(k) > 0 {
-						return k, nil
-					}
-				}
-				if config.IsLoopbackEndpoint(ep) {
+				k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyDecisionOpenAIAPIKey, fb)
+				if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
 					return nil, nil
 				}
-				return nil, config.ErrSecretNotFound
+				return k, err
 			},
 		})
 		if err != nil {
@@ -534,6 +589,7 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 		if err != nil {
 			return nil, err
 		}
+		fb := config.FallbackSecretKeyForDecision(cfg)
 		eng, err := decision.NewOpenAIDecisionEngine(decision.OpenAIDecisionOptions{
 			Name:        "jev",
 			BaseURL:     ep,
@@ -546,13 +602,11 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 					}
 					return nil, config.ErrSecretStoreUnsupported
 				}
-				if k, err := secrets.Get(config.SecretKeyDecisionJevAPIKey); err == nil && len(k) > 0 {
-					return k, nil
-				}
-				if config.IsLoopbackEndpoint(ep) {
+				k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyDecisionJevAPIKey, fb)
+				if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
 					return nil, nil
 				}
-				return nil, config.ErrSecretNotFound
+				return k, err
 			},
 		})
 		if err != nil {
@@ -911,14 +965,17 @@ func (c *SessionCore) SaveAPIKey(key config.SecretKey, keyBytes []byte) error {
 
 	c.opMu.Lock()
 	if key == config.SecretKeyDecisionGeminiAPIKey || key == config.SecretKeyGeminiAPIKey ||
-		key == config.SecretKeyDecisionClefAPIKey || key == config.SecretKeyDecisionCustomAPIKey {
+		key == config.SecretKeyDecisionClefAPIKey || key == config.SecretKeyDecisionCustomAPIKey ||
+		key == config.SecretKeyDecisionOpenAIAPIKey || key == config.SecretKeyDecisionJevAPIKey ||
+		key == config.SecretKeyOpenAIAPIKey || key == config.SecretKeyQwenAPIKey {
 		c.rebuildDecisionRouterLocked()
 	}
 	c.opMu.Unlock()
 
-	// If the updated/deleted key belongs to the active cloud provider, revoke the live session via ReauthGate.
+	// If the updated/deleted key affects the active cloud session (primary, vendor fallback,
+	// decision, or active speech STT/TTS routes), revoke the live session via ReauthGate (Codex P1-7).
 	c.opMu.Lock()
-	needsReauth := c.activePolicy != nil && c.activePolicy.SecretKey() == key && key != ""
+	needsReauth := c.activePolicy != nil && key != "" && policyDependsOnSecretKey(*c.activePolicy, key)
 	var oldEngine *tutor.TutorEngine
 	if needsReauth {
 		oldEngine = c.activeEngine
@@ -939,6 +996,10 @@ func (c *SessionCore) SaveAPIKey(key config.SecretKey, keyBytes []byte) error {
 // against the candidate provider configuration without mutating active sessions or persisted config.
 // If draftKey is non-empty, it is used in-memory for the probe and zeroed before returning.
 func (c *SessionCore) TestProviderConnection(ctx context.Context, cfg config.Config, draftKey []byte) (time.Duration, error) {
+	return c.testProviderConnection(ctx, cfg, cfg.Provider.ActiveSecretKey(), draftKey, false)
+}
+
+func (c *SessionCore) testProviderConnection(ctx context.Context, cfg config.Config, draftSlot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
 	defer config.ZeroBytes(draftKey)
 
 	clean := cfg.Clone()
@@ -954,34 +1015,39 @@ func (c *SessionCore) TestProviderConnection(ctx context.Context, cfg config.Con
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	// Build a temporary SecretReader preferring an unsaved draftKey over stored OS Keychain credentials.
-	// Use bytes.TrimSpace directly and wipe temporary store copy via defer Delete on every exit (Astra R09).
-	var reader config.SecretReader = c.secrets
-	sk := clean.Provider.ActiveSecretKey()
-	trimmedDraft := bytes.TrimSpace(draftKey)
-	if len(trimmedDraft) > 0 && sk != "" {
-		mem := config.NewMemorySecretStore()
-		if err := mem.Set(sk, trimmedDraft); err != nil {
-			return 0, err
-		}
-		defer func() { _ = mem.Delete(sk) }()
-		reader = mem
+	// Build a temporary SecretReader preserving credential provenance (draftSlot) and optional
+	// dedicated-slot exclusion when the user edited BaseURL to a different host (Codex P0-1 / P1-1).
+	pr := &probeSecretReader{
+		base:    c.secrets,
+		overlay: make(map[config.SecretKey][]byte, 1),
 	}
+	defer pr.zero()
+	sk := clean.Provider.ActiveSecretKey()
+	if excludeDedicated && sk != "" {
+		pr.blockedKey = sk
+	}
+	trimmedDraft := bytes.TrimSpace(draftKey)
+	if len(trimmedDraft) > 0 && draftSlot != "" {
+		pr.overlay[draftSlot] = bytes.Clone(trimmedDraft)
+	}
+	var reader config.SecretReader = pr
 
 	if clean.Provider.Active == config.ProviderCustom {
 		var keyBytes []byte
-		if reader != nil {
-			if k, err := reader.Get(config.SecretKeyCustomAPIKey); err == nil {
-				keyBytes = k
-			} else if !config.IsSecretMissing(err) {
-				return 0, err
-			}
+		if k, _, err := config.ResolveSecretWithFallback(
+			reader,
+			config.SecretKeyCustomAPIKey,
+			config.FallbackSecretKeyForCustomPrimary(clean.Provider),
+		); err == nil {
+			keyBytes = k
+		} else if !config.IsSecretMissing(err) {
+			return 0, err
 		}
 		defer config.ZeroBytes(keyBytes)
 		return customprov.ProbeConnection(probeCtx, clean.Provider.EffectiveCustomProtocol(), clean.Provider.CustomBaseURL, clean.Provider.CustomModel, keyBytes)
 	}
 
-	if reader == nil {
+	if c.secrets == nil && len(pr.overlay) == 0 {
 		return 0, config.ErrSecretStoreUnsupported
 	}
 	if has, err := reader.Has(sk); err != nil {
@@ -1015,6 +1081,10 @@ func (c *SessionCore) TestProviderConnection(ctx context.Context, cfg config.Con
 // TestDecisionConnection runs a lightweight read-only single-predicate probe against the
 // configured L1 Decision model without mutating active sessions or persisted config.
 func (c *SessionCore) TestDecisionConnection(ctx context.Context, cfg config.Config, draftKey []byte) (time.Duration, error) {
+	return c.testDecisionConnection(ctx, cfg, cfg.Decision.ActiveSecretKey(), draftKey, false)
+}
+
+func (c *SessionCore) testDecisionConnection(ctx context.Context, cfg config.Config, draftSlot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
 	defer config.ZeroBytes(draftKey)
 
 	clean := cfg.Clone()
@@ -1025,18 +1095,22 @@ func (c *SessionCore) TestDecisionConnection(ctx context.Context, cfg config.Con
 		return 0, nil
 	}
 
-	// Build temporary SecretReader preferring unsaved draftKey over stored OS Keychain keys (Astra R09).
-	var reader config.SecretReader = c.secrets
-	sk := clean.Decision.ActiveSecretKey()
-	trimmedDraft := bytes.TrimSpace(draftKey)
-	if len(trimmedDraft) > 0 && sk != "" {
-		mem := config.NewMemorySecretStore()
-		if err := mem.Set(sk, trimmedDraft); err != nil {
-			return 0, err
-		}
-		defer func() { _ = mem.Delete(sk) }()
-		reader = mem
+	// Preserve exact draftSlot provenance so vendor drafts can NEVER be promoted into unrestricted
+	// dedicated decision slots (Codex P0-1).
+	pr := &probeSecretReader{
+		base:    c.secrets,
+		overlay: make(map[config.SecretKey][]byte, 1),
 	}
+	defer pr.zero()
+	sk := clean.Decision.ActiveSecretKey()
+	if excludeDedicated && sk != "" {
+		pr.blockedKey = sk
+	}
+	trimmedDraft := bytes.TrimSpace(draftKey)
+	if len(trimmedDraft) > 0 && draftSlot != "" {
+		pr.overlay[draftSlot] = bytes.Clone(trimmedDraft)
+	}
+	var reader config.SecretReader = pr
 
 	probeCfg := clean.Decision
 	// Force Hybrid during explicit connectivity probe so L1/L2 backend is actually exercised!
@@ -1074,26 +1148,88 @@ func (c *SessionCore) TestDecisionConnection(ctx context.Context, cfg config.Con
 // TestPlannerConnection runs a zero-secret read-only reachability & auth probe against the
 // independent L3 General Planner LLM (e.g. DeepSeek, Claude, GPT, OpenRouter, local Ollama).
 func (c *SessionCore) TestPlannerConnection(ctx context.Context, cfg config.Config, draftKey []byte) (time.Duration, error) {
+	return c.testPlannerConnection(ctx, cfg, config.SecretKeyPlannerAPIKey, draftKey, false)
+}
+
+func (c *SessionCore) testPlannerConnection(ctx context.Context, cfg config.Config, draftSlot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
 	defer config.ZeroBytes(draftKey)
 
 	clean := cfg.Clone()
 	if err := clean.Validate(); err != nil {
 		return 0, err
 	}
-	var keyBytes []byte
+	pr := &probeSecretReader{
+		base:    c.secrets,
+		overlay: make(map[config.SecretKey][]byte, 1),
+	}
+	defer pr.zero()
+	if excludeDedicated {
+		pr.blockedKey = config.SecretKeyPlannerAPIKey
+	}
 	trimmedDraft := bytes.TrimSpace(draftKey)
-	if len(trimmedDraft) > 0 {
-		keyBytes = append([]byte(nil), trimmedDraft...)
-	} else if c.secrets != nil {
-		if k, err := c.secrets.Get(config.SecretKeyPlannerAPIKey); err == nil {
-			keyBytes = k
-		} else if !config.IsSecretMissing(err) {
-			return 0, err
-		}
+	if len(trimmedDraft) > 0 && draftSlot != "" {
+		pr.overlay[draftSlot] = bytes.Clone(trimmedDraft)
+	}
+	var keyBytes []byte
+	if k, _, err := config.ResolveSecretWithFallback(
+		pr,
+		config.SecretKeyPlannerAPIKey,
+		config.FallbackSecretKeyForPlanner(clean.Planner),
+	); err == nil {
+		keyBytes = k
+	} else if !config.IsSecretMissing(err) {
+		return 0, err
 	}
 	defer config.ZeroBytes(keyBytes)
 
 	return customprov.ProbeConnection(ctx, clean.Planner.EffectiveProtocol(), clean.Planner.BaseURL, clean.Planner.Model, keyBytes)
+}
+
+func policyDependsOnSecretKey(pol config.SessionPolicy, key config.SecretKey) bool {
+	if pol.SecretKey() == key {
+		return true
+	}
+	if pol.Provider() == config.ProviderCustom {
+		if fb := config.VendorFallbackSecretKeyForURL(pol.Endpoint()); fb == key {
+			return true
+		}
+		sp := pol.Speech()
+		if sp.CanTranscribeAudio() {
+			if key == config.SecretKeySTTAPIKey || key == config.SecretKeyCustomAPIKey || config.FallbackSecretKeyForSpeechSTT(sp) == key {
+				return true
+			}
+		}
+		if sp.TTSEnabled && sp.EffectiveTTSProvider() != config.SpeechTTSNone {
+			if key == config.SecretKeyTTSAPIKey || key == config.SecretKeyCustomAPIKey || config.FallbackSecretKeyForSpeechTTS(sp) == key {
+				return true
+			}
+		}
+	}
+	if pol.DecisionStrategy() != config.DecisionStrategyLocalOnly && pol.DecisionBackend() != config.DecisionBackendLocal {
+		switch pol.DecisionBackend() {
+		case config.DecisionBackendGemini:
+			if key == config.SecretKeyDecisionGeminiAPIKey || key == config.SecretKeyGeminiAPIKey {
+				return true
+			}
+		case config.DecisionBackendClef:
+			if key == config.SecretKeyDecisionClefAPIKey {
+				return true
+			}
+		case config.DecisionBackendStructured:
+			if key == config.SecretKeyDecisionCustomAPIKey || key == config.SecretKeyOpenAIAPIKey || key == config.SecretKeyGeminiAPIKey || key == config.SecretKeyQwenAPIKey {
+				return true
+			}
+		case config.DecisionBackendOpenAI:
+			if key == config.SecretKeyDecisionOpenAIAPIKey || key == config.SecretKeyOpenAIAPIKey {
+				return true
+			}
+		case config.DecisionBackendJev:
+			if key == config.SecretKeyDecisionJevAPIKey || key == config.SecretKeyOpenAIAPIKey || key == config.SecretKeyGeminiAPIKey || key == config.SecretKeyQwenAPIKey {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // HasAPIKey reports whether key exists in the OS SecretStore (zeroing fetched bytes immediately).
@@ -1434,7 +1570,13 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 				return config.ErrSecretStoreUnsupported
 			}
 		} else {
-			has, err := c.secrets.Has(sk)
+			var fallbacks []config.SecretKey
+			if cfg.Provider.Active == config.ProviderCustom {
+				if fb := config.FallbackSecretKeyForCustomPrimary(cfg.Provider); fb != "" {
+					fallbacks = append(fallbacks, fb)
+				}
+			}
+			has, _, err := config.HasSecretWithFallback(c.secrets, sk, fallbacks...)
 			if err != nil && !keyOptional {
 				c.emitIssue(control.ClassifyError(err))
 				return err

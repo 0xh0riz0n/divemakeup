@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/web-casa/divemakeup/internal/config"
@@ -47,9 +46,9 @@ type V030ModelSection struct {
 	PlannerCLIBridge *ui.Signal[string]
 	FallbackEnabled  *ui.Signal[bool]
 
-	// Track last normalized BaseURL hosts so switching hosts clears stale credentials (ZCode P2-4).
-	lastCustomHost  string
-	lastPlannerHost string
+	// Track last persisted normalized BaseURL origins per host-bound secret slot so changing a host
+	// reconciles stale credentials on Save without deleting them during preview/probes (Codex P0-2 / P1-1 / P1-3).
+	lastHostBySlot map[config.SecretKey]string
 }
 
 // NewV030ModelSection creates reactive signals initialized from cfg.
@@ -80,10 +79,29 @@ func NewV030ModelSection(cfg config.Config) *V030ModelSection {
 		TTSVoice:           ui.NewSignal(defaultIfEmpty(cfg.Speech.TTSVoice, config.DefaultTTSVoice)),
 		PlannerCLIBridge:   ui.NewSignal(string(cfg.Planner.CLIBridge)),
 		FallbackEnabled:    ui.NewSignal(cfg.Fallback.Enabled),
-		lastCustomHost:     normalizedHostFromURL(cfg.Provider.CustomBaseURL),
-		lastPlannerHost:    normalizedHostFromURL(cfg.Planner.BaseURL),
+		lastHostBySlot:     hostOriginsForConfig(cfg),
 	}
 	return sec
+}
+
+func hostOriginsForConfig(cfg config.Config) map[config.SecretKey]string {
+	return map[config.SecretKey]string{
+		config.SecretKeyCustomAPIKey:         normalizedOriginFromURL(defaultIfEmpty(cfg.Provider.CustomBaseURL, config.DefaultCustomBaseURL)),
+		config.SecretKeyPlannerAPIKey:        normalizedOriginFromURL(defaultIfEmpty(cfg.Planner.BaseURL, config.DefaultPlannerBaseURL)),
+		config.SecretKeyDecisionCustomAPIKey: normalizedOriginFromURL(defaultIfEmpty(cfg.Decision.StructuredURL, config.DefaultDecisionStructuredURL)),
+		config.SecretKeyDecisionOpenAIAPIKey: normalizedOriginFromURL(defaultIfEmpty(cfg.Decision.OpenAIURL, config.DefaultDecisionOpenAIURL)),
+		config.SecretKeyDecisionJevAPIKey:    normalizedOriginFromURL(defaultIfEmpty(cfg.Decision.JevURL, config.DefaultDecisionJevURL)),
+		config.SecretKeySTTAPIKey:            normalizedOriginFromURL(defaultIfEmpty(cfg.Speech.STTBaseURL, config.DefaultSTTBaseURL)),
+		config.SecretKeyTTSAPIKey:            normalizedOriginFromURL(defaultIfEmpty(cfg.Speech.TTSBaseURL, config.DefaultTTSBaseURL)),
+	}
+}
+
+func normalizedOriginFromURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
 
 func defaultIfEmpty(v, fallback string) string {
@@ -131,11 +149,10 @@ func (m *V030ModelSection) SyncFromConfig(cfg config.Config) {
 	m.TTSVoice.Set(defaultIfEmpty(cfg.Speech.TTSVoice, config.DefaultTTSVoice))
 	m.PlannerCLIBridge.Set(string(cfg.Planner.CLIBridge))
 	m.FallbackEnabled.Set(cfg.Fallback.Enabled)
-	m.lastCustomHost = normalizedHostFromURL(cfg.Provider.CustomBaseURL)
-	m.lastPlannerHost = normalizedHostFromURL(cfg.Planner.BaseURL)
+	m.lastHostBySlot = hostOriginsForConfig(cfg)
 }
 
-// ApplyToConfig writes all v0.3.0 signals symmetrically into cfg.
+// ApplyToConfig writes all v0.3.0 signals symmetrically into cfg without mutating any UI signals.
 func (m *V030ModelSection) ApplyToConfig(cfg *config.Config) {
 	if m == nil || cfg == nil {
 		return
@@ -155,14 +172,17 @@ func (m *V030ModelSection) ApplyToConfig(cfg *config.Config) {
 	cfg.Grounding.BaseURL = strings.TrimSpace(m.GroundingBaseURL.Get())
 	cfg.Grounding.Model = strings.TrimSpace(m.GroundingModel.Get())
 	cfg.Speech.STTEnabled = m.STTEnabled.Get()
-	cfg.Speech.STTProvider = config.SpeechSTTProvider(strings.TrimSpace(m.STTProvider.Get()))
+	sttProv := config.SpeechSTTProvider(strings.TrimSpace(m.STTProvider.Get()))
+	if cfg.Speech.STTEnabled && (sttProv == "" || sttProv == config.SpeechSTTNone) {
+		sttProv = config.SpeechSTTLocalWhisper
+	}
+	cfg.Speech.STTProvider = sttProv
 	cfg.Speech.STTBaseURL = strings.TrimSpace(m.STTBaseURL.Get())
 	cfg.Speech.STTModel = strings.TrimSpace(m.STTModel.Get())
 	cfg.Speech.TTSEnabled = m.TTSEnabled.Get()
 	ttsProv := config.SpeechTTSProvider(strings.TrimSpace(m.TTSProvider.Get()))
 	if cfg.Speech.TTSEnabled && (ttsProv == "" || ttsProv == config.SpeechTTSNone) {
 		ttsProv = config.SpeechTTSOpenAICompat
-		m.TTSProvider.Set(string(ttsProv))
 	}
 	cfg.Speech.TTSProvider = ttsProv
 	cfg.Speech.TTSBaseURL = strings.TrimSpace(m.TTSBaseURL.Get())
@@ -172,8 +192,9 @@ func (m *V030ModelSection) ApplyToConfig(cfg *config.Config) {
 	cfg.Fallback.Enabled = m.FallbackEnabled.Get()
 }
 
-// ApplyProfilePreset applies a 1-click multi-tier profile onto SettingsState, clearing any stale
-// Custom/Planner credentials if the profile changes their destination host (Pi P1-1).
+// ApplyProfilePreset applies a 1-click multi-tier profile onto SettingsState UI signals WITHOUT
+// mutating persisted OS credentials (stale host-bound credentials are reconciled safely on Save Changes;
+// Codex P1-1). Any unsaved drafts for slots whose host changed are cleared immediately.
 func (st *SettingsState) ApplyProfilePreset(id config.ProfileID) {
 	if st == nil {
 		return
@@ -182,158 +203,104 @@ func (st *SettingsState) ApplyProfilePreset(id config.ProfileID) {
 	if err != nil {
 		base = st.baseCfg.Clone()
 	}
+	savedOrigins := map[config.SecretKey]string(nil)
+	if st.V030 != nil {
+		savedOrigins = make(map[config.SecretKey]string, len(st.V030.lastHostBySlot))
+		for k, v := range st.V030.lastHostBySlot {
+			savedOrigins[k] = v
+		}
+	}
 	next := config.ApplyProfile(base, id)
-	st.ClearStaleKeyIfHostChanged(config.SecretKeyCustomAPIKey, next.Provider.CustomBaseURL)
-	st.ClearStaleKeyIfHostChanged(config.SecretKeyPlannerAPIKey, next.Planner.BaseURL)
 	configured := st.KeyConfigured != nil && st.KeyConfigured.Get()
 	st.SyncFromConfig(next, configured)
+	// Preserve the persisted host origins until Save Changes actually commits and reconciles them!
+	if st.V030 != nil && len(savedOrigins) > 0 {
+		st.V030.lastHostBySlot = savedOrigins
+	}
+	st.refreshAllKeyStatuses()
 }
 
-// ReconcileHostBoundSecrets clears stale stored Custom/Planner keys whenever the user manually
-// edited BaseURL to a different host before saving (Pi P1-1 / ZCode P2-4).
-func (st *SettingsState) ReconcileHostBoundSecrets(cfg config.Config) {
-	if st == nil {
-		return
+// hasHostChangedForSlot reports whether the current edited URL for sk points to a different origin
+// than the last persisted origin in lastHostBySlot (used by probes & UI status without deleting keys).
+func (st *SettingsState) hasHostChangedForSlot(sk config.SecretKey, currentURL string) bool {
+	if st == nil || st.V030 == nil || st.V030.lastHostBySlot == nil {
+		return false
 	}
-	st.ClearStaleKeyIfHostChanged(config.SecretKeyCustomAPIKey, cfg.Provider.CustomBaseURL)
-	st.ClearStaleKeyIfHostChanged(config.SecretKeyPlannerAPIKey, cfg.Planner.BaseURL)
+	prev := st.V030.lastHostBySlot[sk]
+	cur := normalizedOriginFromURL(currentURL)
+	return prev != "" && cur != "" && prev != cur
 }
 
-// ClearStaleKeyIfHostChanged clears a stored custom/planner credential whenever the user switches
-// to a different endpoint host, preventing accidental key exfiltration to a third-party domain (ZCode P2-4).
-func (st *SettingsState) ClearStaleKeyIfHostChanged(sk config.SecretKey, newURL string) bool {
-	if st == nil || st.V030 == nil {
-		return false
+// changedHostOrigins returns every host-bound SecretKey whose origin in cfg differs from the last
+// persisted origin.
+func (st *SettingsState) changedHostOrigins(cfg config.Config) map[config.SecretKey]string {
+	if st == nil || st.V030 == nil || st.V030.lastHostBySlot == nil {
+		return nil
 	}
-	newHost := normalizedHostFromURL(newURL)
-	var prevHost *string
-	var configuredSig *ui.Signal[bool]
-	switch sk {
-	case config.SecretKeyCustomAPIKey:
-		prevHost = &st.V030.lastCustomHost
-		configuredSig = st.KeyConfigured
-	case config.SecretKeyPlannerAPIKey:
-		prevHost = &st.V030.lastPlannerHost
-		configuredSig = st.PlannerKeyConfigured
-	default:
-		return false
-	}
-	if *prevHost == "" || newHost == "" || *prevHost == newHost {
-		*prevHost = newHost
-		return false
-	}
-	*prevHost = newHost
-	if st.OnClearKey != nil {
-		_ = st.OnClearKey(sk)
-	}
-	if configuredSig != nil {
-		configuredSig.Set(false)
-	}
-	if sk == config.SecretKeyCustomAPIKey {
-		st.credRev.Add(1)
-		st.setConnResult("", false)
-	} else {
-		st.planCredRev.Add(1)
-		st.setPlannerConnResult("", false)
-	}
-	return true
-}
-
-func renderProfileStrip(state *SettingsState, c Copy) {
-	if state == nil || state.V030 == nil {
-		return
-	}
-	cur := state.V030.Profile.Get()
-	ui.Row().Style(styleCard, s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text(profileLabel(state.Lang.Get(), "title")).Style(styleBodyLabel)
-		ui.Spacer()
-		for _, pid := range []config.ProfileID{
-			config.ProfileOfflineTutor,
-			config.ProfileLocalPrivacy,
-			config.ProfileHybridValue,
-			config.ProfileCloudFlagship,
-		} {
-			p := pid
-			renderCompactChip(profileLabel(state.Lang.Get(), string(p)), cur == string(p), func() {
-				state.ApplyProfilePreset(p)
-			})
+	nextOrigins := hostOriginsForConfig(cfg)
+	changed := make(map[config.SecretKey]string)
+	for sk, nextOrigin := range nextOrigins {
+		prevOrigin := st.V030.lastHostBySlot[sk]
+		if prevOrigin != "" && nextOrigin != "" && prevOrigin != nextOrigin {
+			changed[sk] = nextOrigin
 		}
-	})
+	}
+	return changed
 }
 
-func renderGroundingSubTab(_ *ui.Context, state *SettingsState, c Copy) {
-	if state == nil || state.V030 == nil {
-		return
+// ReconcileHostBoundSecrets deletes stale dedicated credentials for every host-bound slot whose
+// origin changed in cfg. Returns the first deletion error immediately WITHOUT advancing the
+// remembered origin for any slot that failed to clear (Codex P0-2 / P1-3).
+func (st *SettingsState) ReconcileHostBoundSecrets(cfg config.Config) error {
+	if st == nil || st.V030 == nil {
+		return nil
 	}
-	lang := state.Lang.Get()
-	ui.Column().Style(styleCard, s.Gap(10)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(v030Label(lang, "grounding_title")).Style(styleBodyLabel)
-			ui.Spacer()
-			ui.Switch(state.V030.GroundingEnabled, "")
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(v030Label(lang, "grounding_mode")).Style(styleBodyLabel)
-			ui.Spacer()
-			renderSegmentedControl([]struct{ Value, Label string }{
-				{string(config.GroundingModeVLMOnly), "VLM"},
-				{string(config.GroundingModeAXThenVLM), "AX → VLM"},
-			}, state.V030.GroundingMode.Get(), func(v string) {
-				state.V030.GroundingMode.Set(v)
-			})
-		})
-		ui.TextInput(state.V030.GroundingBaseURL).Placeholder(config.DefaultGroundingBaseURL).Style(ccInputStyle, s.Width(s.Fill)).Label(c.SettingsCustomBaseURL)
-		ui.TextInput(state.V030.GroundingModel).Placeholder(config.DefaultGroundingModel).Style(ccInputStyle, s.Width(s.Fill)).Label("L2 Model")
-	})
+	for _, sk := range []config.SecretKey{
+		config.SecretKeyCustomAPIKey,
+		config.SecretKeyPlannerAPIKey,
+		config.SecretKeyDecisionCustomAPIKey,
+		config.SecretKeyDecisionOpenAIAPIKey,
+		config.SecretKeyDecisionJevAPIKey,
+		config.SecretKeySTTAPIKey,
+		config.SecretKeyTTSAPIKey,
+	} {
+		nextOrigin := hostOriginsForConfig(cfg)[sk]
+		if _, err := st.ClearStaleKeyIfHostChanged(sk, nextOrigin); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func renderSpeechSubTab(_ *ui.Context, state *SettingsState, c Copy) {
-	if state == nil || state.V030 == nil {
-		return
+// ClearStaleKeyIfHostChanged deletes a stored host-bound credential whenever newURL points to a
+// different origin, advancing lastHostBySlot ONLY after deletion succeeds (Codex P0-2).
+func (st *SettingsState) ClearStaleKeyIfHostChanged(sk config.SecretKey, newURL string) (bool, error) {
+	if st == nil || st.V030 == nil {
+		return false, nil
 	}
-	lang := state.Lang.Get()
-	ui.Column().Style(styleCard, s.Gap(10)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(v030Label(lang, "stt_title")).Style(styleBodyLabel)
-			ui.Spacer()
-			ui.Switch(state.V030.STTEnabled, "")
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			renderSegmentedControl([]struct{ Value, Label string }{
-				{string(config.SpeechSTTLocalWhisper), "Local Whisper"},
-				{string(config.SpeechSTTOpenAICompat), "OpenAI STT"},
-			}, state.V030.STTProvider.Get(), func(v string) {
-				state.V030.STTProvider.Set(v)
-			})
-		})
-		ui.TextInput(state.V030.STTBaseURL).Placeholder(config.DefaultSTTBaseURL).Style(ccInputStyle, s.Width(s.Fill)).Label("STT URL")
-		ui.TextInput(state.V030.STTModel).Placeholder(config.DefaultSTTModel).Style(ccInputStyle, s.Width(s.Fill)).Label("STT Model")
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(v030Label(lang, "tts_title")).Style(styleBodyLabel)
-			ui.Spacer()
-			ui.Switch(state.V030.TTSEnabled, "")
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			renderSegmentedControl([]struct{ Value, Label string }{
-				{string(config.SpeechTTSOpenAICompat), "OpenAI TTS"},
-				{string(config.SpeechTTSLocalHTTP), "Local HTTP"},
-			}, state.V030.TTSProvider.Get(), func(v string) {
-				state.V030.TTSProvider.Set(v)
-			})
-		})
-		ui.TextInput(state.V030.TTSBaseURL).Placeholder(config.DefaultTTSBaseURL).Style(ccInputStyle, s.Width(s.Fill)).Label("TTS URL")
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(v030Label(lang, "text_only_mute")).Style(styleBodyLabel)
-			ui.Spacer()
-			ui.Switch(state.V030.RealtimeTextOnly, "")
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(v030Label(lang, "disable_thinking")).Style(styleBodyLabel)
-			ui.Spacer()
-			ui.Switch(state.V030.DisableThinking, "")
-		})
-	})
+	if st.V030.lastHostBySlot == nil {
+		st.V030.lastHostBySlot = make(map[config.SecretKey]string)
+	}
+	newOrigin := normalizedOriginFromURL(newURL)
+	prevOrigin := st.V030.lastHostBySlot[sk]
+	if prevOrigin == "" || newOrigin == "" || prevOrigin == newOrigin {
+		if newOrigin != "" {
+			st.V030.lastHostBySlot[sk] = newOrigin
+		}
+		return false, nil
+	}
+	if st.OnClearKey != nil {
+		if err := st.OnClearKey(sk); err != nil {
+			// Fail closed: keep prevOrigin unchanged so retries & probes still treat the old key as stale.
+			return false, err
+		}
+	}
+	st.V030.lastHostBySlot[sk] = newOrigin
+	st.credRev.Add(1)
+	st.decCredRev.Add(1)
+	st.planCredRev.Add(1)
+	st.invalidateAllProbes()
+	return true, nil
 }
 
 func profileLabel(lang Language, key string) string {
@@ -373,14 +340,20 @@ func v030Label(lang Language, key string) string {
 	isZH := lang == LangZH || lang == LangZHTW
 	switch key {
 	case "sub_grounding":
-		return "L2"
+		if isZH {
+			return "元素定位"
+		}
+		return "Grounding"
 	case "sub_speech":
-		return "STT"
+		if isZH {
+			return "语音"
+		}
+		return "Speech"
 	case "grounding_title":
 		if isZH {
-			return "启用独立 L2 视觉定位模型"
+			return "使用独立的视觉定位模型"
 		}
-		return "Enable L2 Grounding Model"
+		return "Use a dedicated grounding model"
 	case "grounding_mode":
 		if isZH {
 			return "定位解析模式"
@@ -388,24 +361,24 @@ func v030Label(lang Language, key string) string {
 		return "Grounding Mode"
 	case "stt_title":
 		if isZH {
-			return "独立语音转写 (STT，解锁自定义模型语音)"
+			return "独立语音转文字（让自定义模型也能听懂语音）"
 		}
-		return "Standalone STT (unlocks voice for Custom LLMs)"
+		return "Separate speech-to-text (adds voice to custom models)"
 	case "tts_title":
 		if isZH {
-			return "独立语音播报 (TTS)"
+			return "独立语音播报"
 		}
-		return "Standalone TTS Playback"
+		return "Separate text-to-speech"
 	case "text_only_mute":
 		if isZH {
-			return "Realtime 静音纯文本模式"
+			return "实时模型只回复文字（静音）"
 		}
-		return "Realtime Text-Only Mute Mode"
+		return "Text-only replies (muted)"
 	case "disable_thinking":
 		if isZH {
-			return "关闭思考链 (think: false，加速操控)"
+			return "关闭深度思考（响应更快）"
 		}
-		return "Disable Thinking (think: false)"
+		return "Turn off extended thinking (faster)"
 	case "prefix_mismatch":
 		if isZH {
 			return "密钥前缀与当前所选厂商不匹配，已阻止误保存"

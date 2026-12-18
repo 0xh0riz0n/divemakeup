@@ -47,6 +47,7 @@ func TestApprovalHardeningReadToBottomPaintedExposureAndRedactedEcho(t *testing.
 	if m.ApproveArmed() {
 		t.Fatalf("ApproveArmed must stay false before read-to-bottom scroll barrier")
 	}
+	m.markContentLaidOut() // model-only test: simulate the current challenge having been laid out (content fits)
 	m.MarkScrolledToBottom()
 	if !m.ApproveArmed() {
 		t.Fatalf("ApproveArmed must unlock once shown + armDelay + painted + exposed + scrolled")

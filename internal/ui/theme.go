@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
@@ -33,27 +34,27 @@ func NormalizeThemeMode(raw string) ThemeMode {
 func GlacierLightTheme() *ui.Theme {
 	t := ui.LightTheme()
 	t.Dark = false
-	t.Background = s.Hex("#F4F8FD")
+	t.Background = s.Hex("#F5F8FC")
 	t.Surface = s.Hex("#FFFFFF")
-	t.SurfaceHover = s.Hex("#F1F6FC")
-	t.SurfacePressed = s.Hex("#E6EFF9")
-	t.Border = s.Hex("#DCE6F2")
-	t.BorderStrong = s.Hex("#B8CCE3")
-	t.Text = s.Hex("#0F172A")
-	t.TextMuted = s.Hex("#64748B")
-	t.Accent = s.Hex("#0284C7")
-	t.AccentHover = s.Hex("#0369A1")
-	t.AccentPressed = s.Hex("#075985")
+	t.SurfaceHover = s.Hex("#F2F6FC")
+	t.SurfacePressed = s.Hex("#E7EEF8")
+	t.Border = s.Hex("#E1E8F2")
+	t.BorderStrong = s.Hex("#C3D2E5")
+	t.Text = s.Hex("#0E1A33")
+	t.TextMuted = s.Hex("#5B6B82")
+	t.Accent = s.Hex("#2563EB")
+	t.AccentHover = s.Hex("#1D4ED8")
+	t.AccentPressed = s.Hex("#1E40AF")
 	t.AccentText = s.Hex("#FFFFFF")
 	t.InactiveAccent = s.Hex("#64748B")
 	t.Danger = s.Hex("#DC2626")
 	t.Warning = s.Hex("#D97706")
 	t.Success = s.Hex("#059669")
-	t.Selection = s.RGBA(14, 165, 233, 0.22)
-	t.Focus = s.Hex("#38BDF8")
+	t.Selection = s.RGBA(37, 99, 235, 0.18)
+	t.Focus = s.Hex("#3B82F6")
 	t.FocusRingWidth = 2
-	t.FocusRingOffset = 1
-	t.Scrollbar = s.RGBA(100, 116, 139, 0.34)
+	t.FocusRingOffset = 2
+	t.Scrollbar = s.RGBA(91, 107, 130, 0.30)
 	t.ScrollbarWidth = 6
 	t.Radius = 10
 	t.FontSize = 14
@@ -64,18 +65,18 @@ func GlacierLightTheme() *ui.Theme {
 func GlacierDarkTheme() *ui.Theme {
 	t := ui.DarkTheme()
 	t.Dark = true
-	t.Background = s.Hex("#0B1220")
-	t.Surface = s.Hex("#162033")
-	t.SurfaceHover = s.Hex("#1E2C44")
-	t.SurfacePressed = s.Hex("#263754")
-	t.Border = s.Hex("#243247")
-	t.BorderStrong = s.Hex("#364A66")
-	t.Text = s.Hex("#F8FAFC")
-	t.TextMuted = s.Hex("#94A3B8")
-	t.Accent = s.Hex("#38BDF8")
-	t.AccentHover = s.Hex("#0EA5E9")
-	t.AccentPressed = s.Hex("#0284C7")
-	t.AccentText = s.Hex("#0B1220")
+	t.Background = s.Hex("#0D1424")
+	t.Surface = s.Hex("#152036")
+	t.SurfaceHover = s.Hex("#1C2A45")
+	t.SurfacePressed = s.Hex("#243556")
+	t.Border = s.Hex("#22314C")
+	t.BorderStrong = s.Hex("#34486B")
+	t.Text = s.Hex("#F3F6FB")
+	t.TextMuted = s.Hex("#9AA9C0")
+	t.Accent = s.Hex("#60A5FA")
+	t.AccentHover = s.Hex("#3B82F6")
+	t.AccentPressed = s.Hex("#2563EB")
+	t.AccentText = s.Hex("#0D1424")
 	t.InactiveAccent = s.Hex("#64748B")
 	t.Danger = s.Hex("#F87171")
 	t.Warning = s.Hex("#FBBF24")
@@ -115,20 +116,20 @@ func applyGlacierTheme(ctx *ui.Context, mode ThemeMode, transparent bool) {
 
 // Semantic adaptive colors resolved dynamically against active Light/Dark theme.
 var (
-	tokCanvas         = s.LightDark(s.Hex("#F4F8FD"), s.Hex("#0B1220"))
-	tokSidebar        = s.LightDark(s.Hex("#EBF2FA"), s.Hex("#0F172A"))
-	tokSurface        = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#162033"))
-	tokSurfaceSubtle  = s.LightDark(s.Hex("#F1F6FC"), s.Hex("#1E293B"))
-	tokSurfaceHover   = s.LightDark(s.Hex("#E8F1FA"), s.Hex("#25344D"))
-	tokBorder         = s.LightDark(s.Hex("#DCE6F2"), s.Hex("#243247"))
-	tokBorderDivider  = s.LightDark(s.Hex("#EDF2F8"), s.Hex("#1E2C42"))
-	tokInkPrimary     = s.LightDark(s.Hex("#0F172A"), s.Hex("#F8FAFC"))
-	tokInkSecondary   = s.LightDark(s.Hex("#475569"), s.Hex("#CBD5E1"))
-	tokInkMuted       = s.LightDark(s.Hex("#64748B"), s.Hex("#94A3B8"))
-	tokAccent         = s.LightDark(s.Hex("#0284C7"), s.Hex("#38BDF8"))
-	tokAccentStrong   = s.LightDark(s.Hex("#2563EB"), s.Hex("#60A5FA"))
-	tokAccentSoft     = s.LightDark(s.Hex("#E0F2FE"), s.RGBA(56, 189, 248, 0.16))
-	tokAccentInk      = s.LightDark(s.Hex("#0369A1"), s.Hex("#7DD3FC"))
+	tokCanvas         = s.LightDark(s.Hex("#F5F8FC"), s.Hex("#0D1424"))
+	tokSidebar        = s.LightDark(s.Hex("#EEF3FA"), s.Hex("#101A2D"))
+	tokSurface        = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#152036"))
+	tokSurfaceSubtle  = s.LightDark(s.Hex("#F3F6FB"), s.Hex("#1A263E"))
+	tokSurfaceHover   = s.LightDark(s.Hex("#EAF0F9"), s.Hex("#22304C"))
+	tokBorder         = s.LightDark(s.Hex("#E1E8F2"), s.Hex("#22314C"))
+	tokBorderDivider  = s.LightDark(s.Hex("#EDF1F7"), s.Hex("#1C2943"))
+	tokInkPrimary     = s.LightDark(s.Hex("#0E1A33"), s.Hex("#F3F6FB"))
+	tokInkSecondary   = s.LightDark(s.Hex("#46566E"), s.Hex("#C5D0E0"))
+	tokInkMuted       = s.LightDark(s.Hex("#5B6B82"), s.Hex("#9AA9C0"))
+	tokAccent         = s.LightDark(s.Hex("#2563EB"), s.Hex("#60A5FA"))
+	tokAccentStrong   = s.LightDark(s.Hex("#1D4ED8"), s.Hex("#93C5FD"))
+	tokAccentSoft     = s.LightDark(s.Hex("#EAF1FE"), s.RGBA(96, 165, 250, 0.16))
+	tokAccentInk      = s.LightDark(s.Hex("#1D4ED8"), s.Hex("#93C5FD"))
 	tokStatusOKBg     = s.LightDark(s.Hex("#ECFDF5"), s.RGBA(16, 185, 129, 0.16))
 	tokStatusOKFg     = s.LightDark(s.Hex("#059669"), s.Hex("#34D399"))
 	tokStatusWarnBg   = s.LightDark(s.Hex("#FFFBEB"), s.RGBA(245, 158, 11, 0.16))
@@ -144,15 +145,15 @@ var (
 // Package-level gradients (created once per MyGo ui.Gradient identity recommendation).
 var (
 	gradPrimaryPill = &ui.LinearGradient{
-		From:  s.Hex("#0EA5E9"),
+		From:  s.Hex("#3B82F6"),
 		To:    s.Hex("#2563EB"),
-		Angle: 135,
+		Angle: 180,
 		Oklab: true,
 	}
 	gradPrimaryPillHover = &ui.LinearGradient{
-		From:  s.Hex("#0284C7"),
+		From:  s.Hex("#2563EB"),
 		To:    s.Hex("#1D4ED8"),
-		Angle: 135,
+		Angle: 180,
 		Oklab: true,
 	}
 	gradMonitorSelected = &ui.LinearGradient{
@@ -169,15 +170,36 @@ var (
 	}
 )
 
-// Shared shadow elevation tokens.
+// Motion tokens: one calm 160ms ease-out for state feedback, and a gentle page entrance (fade + 6px rise)
+// used when the Control Center switches tabs or Onboarding advances. Pose motion is dropped automatically
+// by MyGo when the OS asks for reduced motion; opacity still cross-fades in place.
+var (
+	motionState = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut},
+		Colors:    true,
+		Shadow:    true,
+		Pose:      true,
+	})
+	motionPageEnter = s.Of(
+		ui.Animate(&ui.Transition{
+			Animation: ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut},
+			Opacity:   true,
+			Pose:      true,
+		}),
+		s.Enter(s.Opacity(0), s.Y(6)),
+	)
+)
+
+// Shared shadow elevation tokens. Resting cards declare elevation with a hairline border only;
+// shadows are reserved for surfaces that genuinely float (popovers, LiveBar, selected tiles).
 var (
 	shadowCard = s.BoxShadow{
-		X: 0, Y: 2, Blur: 10, Spread: 0,
-		Color: s.LightDark(s.RGBA(15, 23, 42, 0.05), s.RGBA(0, 0, 0, 0.30)),
+		X: 0, Y: 1, Blur: 3, Spread: 0,
+		Color: s.LightDark(s.RGBA(14, 26, 51, 0.06), s.RGBA(0, 0, 0, 0.28)),
 	}
 	shadowFloating = s.BoxShadow{
-		X: 0, Y: 8, Blur: 24, Spread: -2,
-		Color: s.LightDark(s.RGBA(15, 23, 42, 0.11), s.RGBA(0, 0, 0, 0.48)),
+		X: 0, Y: 12, Blur: 32, Spread: -6,
+		Color: s.LightDark(s.RGBA(14, 26, 51, 0.16), s.RGBA(0, 0, 0, 0.50)),
 	}
 	shadowGlassRim = s.BoxShadow{
 		X: 0, Y: 1, Blur: 0, Spread: 0,
@@ -185,23 +207,30 @@ var (
 		Inset: true,
 	}
 	shadowPrimaryBtn = s.BoxShadow{
-		X: 0, Y: 3, Blur: 10, Spread: -1,
-		Color: s.RGBA(37, 99, 235, 0.28),
+		X: 0, Y: 2, Blur: 6, Spread: -1,
+		Color: s.RGBA(37, 99, 235, 0.30),
+	}
+	shadowSelected = s.BoxShadow{
+		X: 0, Y: 6, Blur: 18, Spread: -6,
+		Color: s.LightDark(s.RGBA(37, 99, 235, 0.22), s.RGBA(0, 0, 0, 0.45)),
 	}
 )
 
-// Shared typography & structural styles (strict 3-tier scale: 20px / 13px / 14px).
+// Shared typography & structural styles. Four tiers only:
+// Display 26 (page titles) · Title 16 (section & card titles) · Body 14 · Caption 12 (pills/keycaps).
 var (
 	stylePageTitle = s.Of(
-		s.FontSize(20),
+		s.FontSize(26),
 		s.FontWeight(s.Semibold),
 		s.TextColor(tokInkPrimary),
-		s.LetterSpacing(-0.3),
+		s.LetterSpacing(-0.6),
 	)
 	styleSectionTitle = s.Of(
-		s.FontSize(13),
+		s.FontSize(16),
 		s.FontWeight(s.Semibold),
-		s.TextColor(tokInkSecondary),
+		s.TextColor(tokInkPrimary),
+		s.LetterSpacing(-0.2),
+		s.Padding(s.Pad(10, 2, 0, 2)),
 	)
 	styleBodyLabel = s.Of(
 		s.FontSize(14),
@@ -209,7 +238,7 @@ var (
 		s.TextColor(tokInkPrimary),
 	)
 	styleBodySub = s.Of(
-		s.FontSize(13),
+		s.FontSize(14),
 		s.TextColor(tokInkSecondary),
 	)
 	styleMutedCaption = s.Of(
@@ -218,13 +247,12 @@ var (
 	)
 	styleCard = s.Of(
 		s.Width(s.Fill),
-		s.Padding(s.Pad(16, 20)),
-		s.Gap(12),
+		s.Padding(s.Pad(20, 22)),
+		s.Gap(16),
 		s.Background(tokSurface),
 		s.Radius(14),
 		s.BorderWidth(1),
 		s.BorderColor(tokBorder),
-		s.Shadow(shadowCard),
 	)
 	styleHairline = s.Of(
 		s.Width(s.Fill),
@@ -232,23 +260,24 @@ var (
 		s.Background(tokBorderDivider),
 	)
 	stylePrimaryPillBtn = s.Of(
-		s.Padding(s.Pad(8, 18)),
-		s.Gap(6),
+		s.Padding(s.Pad(9, 20)),
+		s.Gap(7),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Radius(999),
 		ui.GradientFill(gradPrimaryPill),
 		s.TextColor(s.Hex("#FFFFFF")),
-		s.FontSize(13),
+		s.FontSize(14),
 		s.FontWeight(s.Semibold),
 		s.Shadow(shadowPrimaryBtn),
 		s.Cursor(s.CursorPointer),
+		motionState,
 		s.Hover(ui.GradientFill(gradPrimaryPillHover)),
 		s.Pressed(s.Scale(0.97)),
 	)
 	styleGhostPillBtn = s.Of(
-		s.Padding(s.Pad(7, 14)),
-		s.Gap(6),
+		s.Padding(s.Pad(8, 16)),
+		s.Gap(7),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Radius(999),
@@ -256,15 +285,16 @@ var (
 		s.BorderWidth(1),
 		s.BorderColor(tokBorder),
 		s.TextColor(tokInkPrimary),
-		s.FontSize(13),
+		s.FontSize(14),
 		s.FontWeight(s.Medium),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(tokSurfaceSubtle)),
+		motionState,
+		s.Hover(s.Background(tokSurfaceHover), s.BorderColor(s.LightDark(s.Hex("#C3D2E5"), s.Hex("#34486B")))),
 		s.Pressed(s.Scale(0.97)),
 	)
 	styleDangerPillBtn = s.Of(
-		s.Padding(s.Pad(7, 14)),
-		s.Gap(6),
+		s.Padding(s.Pad(8, 16)),
+		s.Gap(7),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Radius(999),
@@ -272,44 +302,47 @@ var (
 		s.BorderWidth(1),
 		s.BorderColor(s.LightDark(s.Hex("#FECACA"), s.RGBA(248, 113, 113, 0.35))),
 		s.TextColor(tokStatusDangerFg),
-		s.FontSize(13),
+		s.FontSize(14),
 		s.FontWeight(s.Semibold),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Opacity(0.90)),
+		motionState,
+		s.Hover(s.BorderColor(tokStatusDangerFg)),
 		s.Pressed(s.Scale(0.97)),
 	)
 	styleTextLinkBtn = s.Of(
-		s.Padding(s.Pad(6, 10)),
+		s.Padding(s.Pad(7, 10)),
 		s.Radius(8),
 		s.Background(s.Transparent),
 		s.TextColor(tokInkMuted),
-		s.FontSize(13),
+		s.FontSize(14),
 		s.FontWeight(s.Medium),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.TextColor(tokInkPrimary), s.Background(tokSurfaceSubtle)),
+		motionState,
+		s.Hover(s.TextColor(tokInkPrimary), s.Background(tokSurfaceHover)),
 	)
 	styleIconCircleBtn = s.Of(
-		s.Width(34),
-		s.Height(34),
+		s.Width(36),
+		s.Height(36),
 		s.Radius(999),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-		s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.85), s.RGBA(30, 41, 59, 0.85))),
+		s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.70), s.RGBA(30, 41, 59, 0.70))),
 		s.BorderWidth(1),
-		s.BorderColor(tokBorder),
+		s.BorderColor(s.LightDark(s.RGBA(14, 26, 51, 0.08), s.RGBA(148, 163, 184, 0.18))),
 		s.TextColor(tokInkSecondary),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(tokSurfaceHover), s.TextColor(tokInkPrimary)),
-		s.Pressed(s.Scale(0.95)),
+		motionState,
+		s.Hover(s.Background(tokSurface), s.TextColor(tokInkPrimary)),
+		s.Pressed(s.Scale(0.94)),
 	)
 	styleKeycap = s.Of(
-		s.Padding(s.Pad(3, 8)),
-		s.Radius(6),
-		s.Background(tokSurfaceSubtle),
-		s.BorderWidth(1),
+		s.Padding(s.Pad(4, 9)),
+		s.Radius(7),
+		s.Background(tokSurface),
+		s.BorderWidth(1, 1, 2, 1),
 		s.BorderColor(tokBorder),
 		s.TextColor(tokInkSecondary),
-		s.FontSize(11),
+		s.FontSize(12),
 		s.FontWeight(s.Medium),
 	)
 )
@@ -399,15 +432,16 @@ func renderStatusPill(textFn func() string, toneFn func() statusTone) {
 // renderIconTile draws a soft 36x36 tinted icon badge for Settings & Onboarding rows.
 func renderIconTile(svg *ui.SVG, bg, fg s.Color) {
 	ui.Box().Style(
-		s.Width(36),
-		s.Height(36),
-		s.Radius(10),
+		s.Width(40),
+		s.Height(40),
+		s.Radius(12),
+		s.NoShrink(true),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Background(bg),
 		s.TextColor(fg),
 	).Children(func() {
-		ui.Icon(svg).Style(s.Width(18), s.Height(18), s.TextColor(fg))
+		ui.Icon(svg).Style(s.Width(20), s.Height(20), s.TextColor(fg))
 	})
 }
 
@@ -421,10 +455,11 @@ func renderCheckCircle(visible bool) {
 	if !visible {
 		return
 	}
-	ui.Box().Style(
-		s.Width(20),
-		s.Height(20),
-		s.Radius(10),
+	ui.Box().Label("selected-check").AccessHidden(true).Style(
+		s.Width(22),
+		s.Height(22),
+		s.Radius(11),
+		s.NoShrink(true),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Background(tokAccent),
@@ -432,4 +467,33 @@ func renderCheckCircle(visible bool) {
 	).Children(func() {
 		ui.Icon(iconCheck).Style(s.Width(12), s.Height(12), s.TextColor(s.Hex("#FFFFFF")))
 	})
+}
+
+// renderFluentTile draws a Fluent color icon on a soft neutral tile, matching renderIconTile's footprint.
+func renderFluentTile(name string) {
+	ui.Box().Style(
+		s.Width(40), s.Height(40), s.Radius(12), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.LightDark(s.Hex("#EEF4FD"), s.Hex("#1A263E"))),
+	).Children(func() {
+		renderNavIcon(name, 26)
+	})
+}
+
+// bindReduceMotion applies the in-app Reduce Motion preference to the whole window (MyGo transitions,
+// page entrances, scroll and list motion), on top of the desktop's own setting. Must run on the
+// window's UI thread inside its View.
+func bindReduceMotion(ctx *ui.Context, sig *ui.Signal[bool]) {
+	if ctx == nil || sig == nil {
+		return
+	}
+	apply := func(on bool) {
+		if on {
+			ctx.SetMotion(ui.MotionReduced)
+		} else {
+			ctx.SetMotion(ui.MotionSystem)
+		}
+	}
+	apply(sig.Peek())
+	ui.Watch(sig.Get, func(next, _ bool) { apply(next) })
 }

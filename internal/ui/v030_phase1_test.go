@@ -26,7 +26,9 @@ func TestV030SettingsSymmetryProfileSwitchPrefixGuardAndHostClear(t *testing.T) 
 		t.Fatalf("v0.3.0 fields lost in BuildConfig symmetry: %+v", built)
 	}
 
-	// Switching Custom preset to a different host MUST clear stored custom API key (ZCode P2-4).
+	// Switching Custom preset to a different host MUST NOT delete persisted OS credentials during
+	// preview (Codex P1-1), must immediately stop showing the old key as active, and MUST clear the
+	// stale credential when host reconciliation runs on Save Changes (ZCode P2-4 / Codex P0-2).
 	clearedKey := config.SecretKey("")
 	st.OnClearKey = func(k config.SecretKey) error {
 		clearedKey = k
@@ -40,8 +42,18 @@ func TestV030SettingsSymmetryProfileSwitchPrefixGuardAndHostClear(t *testing.T) 
 		BaseURL:  "https://api.deepseek.com/v1",
 		Model:    "deepseek-chat",
 	})
-	if clearedKey != config.SecretKeyCustomAPIKey || st.KeyConfigured.Get() {
-		t.Fatalf("expected stale custom key cleared on host switch, cleared=%q configured=%v", clearedKey, st.KeyConfigured.Get())
+	if clearedKey != "" || st.KeyConfigured.Get() {
+		t.Fatalf("expected preview preset switch to defer deletion while clearing active status, cleared=%q configured=%v", clearedKey, st.KeyConfigured.Get())
+	}
+	built2, err := st.BuildConfig()
+	if err != nil {
+		t.Fatalf("BuildConfig after DeepSeek preset: %v", err)
+	}
+	if err := st.ReconcileHostBoundSecrets(built2); err != nil {
+		t.Fatalf("ReconcileHostBoundSecrets: %v", err)
+	}
+	if clearedKey != config.SecretKeyCustomAPIKey {
+		t.Fatalf("expected stale custom key cleared on Save reconciliation, cleared=%q", clearedKey)
 	}
 
 	// Anti-footgun API key prefix check blocks saving Anthropic key under OpenAI provider.

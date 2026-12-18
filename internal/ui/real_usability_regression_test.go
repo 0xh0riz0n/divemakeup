@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
@@ -78,7 +79,7 @@ func TestVoiceToggleMaxSecsTypingPreservesFocus(t *testing.T) {
 	st := NewSettingsState(mygoui.NewSignal(LangEN), cfg, false, nil)
 	st.ActiveTab.Set(TabVoice)
 
-	tt := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
+	tt := mygoui.NewTester(func() { RenderSettings(st) }, 920, 640)
 	defer tt.Close()
 	tt.Frame()
 
@@ -154,7 +155,7 @@ func TestPrivacyBudgetNumericInputsTypingPreservesFocus(t *testing.T) {
 	st := NewSettingsState(mygoui.NewSignal(LangEN), cfg, false, nil)
 	st.ActiveTab.Set(TabPrivacyBudget)
 
-	tt := mygoui.NewTester(func() { RenderSettings(st) }, 780, 560)
+	tt := mygoui.NewTester(func() { RenderSettings(st) }, 920, 640)
 	defer tt.Close()
 	tt.Frame()
 
@@ -480,14 +481,17 @@ func TestOnboardingZeroScrollbarAndCleanM1Permissions(t *testing.T) {
 		st.ShowRestartButton.Set(true)
 		st.StatusMessage.Set(copyFor(lang).OnbRecheckNeedsRestart)
 
-		tt := mygoui.NewTester(func() { RenderOnboarding(st) }, 640, 520)
+		tt := mygoui.NewTester(func() { RenderOnboarding(st) }, 680, 600)
 		for _, step := range steps {
 			st.Step.Set(step)
 			tt.Frame()
 
-			if tt.SurfaceScrollsAt(mygoui.Point{X: 320, Y: 260}, 60) {
+			tt.Advance(400 * time.Millisecond)
+			tt.Frame()
+			// A finger dragging UP (negative dy) is taken only when content remains below the fold.
+			if tt.SurfaceScrollsAt(mygoui.Point{X: 340, Y: 300}, -60) || tt.SurfaceScrollsAt(mygoui.Point{X: 340, Y: 300}, 60) {
 				tt.Close()
-				t.Fatalf("lang=%s step=%s: Onboarding must fit cleanly inside 640x520 without vertical scroll overflow", lang, step)
+				t.Fatalf("lang=%s step=%s: Onboarding must fit cleanly inside its 680x600 content area without scroll overflow", lang, step)
 			}
 			allText := strings.Join(tt.Texts(), " | ")
 			for _, bad := range forbidden {

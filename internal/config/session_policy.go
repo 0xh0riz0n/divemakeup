@@ -39,6 +39,7 @@ type SessionPolicy struct {
 	decisionBackend      DecisionBackend
 	decisionVerifyMode   VerifyMode
 	decisionModel        string
+	decisionEndpoint     string
 	grounding            GroundingConfig
 	speech               SpeechConfig
 	plannerEnabled       bool
@@ -142,6 +143,7 @@ func BuildSessionPolicy(in SessionPolicyInput) (SessionPolicy, error) {
 		decisionBackend:      in.Config.Decision.EffectiveBackend(),
 		decisionVerifyMode:   in.Config.Decision.EffectiveVerifyMode(),
 		decisionModel:        in.Config.Decision.ActiveModel(),
+		decisionEndpoint:     effectiveDecisionEndpoint(in.Config.Decision),
 		grounding:            in.Config.Grounding,
 		speech:               in.Config.Speech,
 		plannerEnabled:       in.Config.Planner.Enabled,
@@ -265,8 +267,14 @@ func (p SessionPolicy) RequiresReauthorization(next SessionPolicy) (bool, []stri
 	if p.secretKey != next.secretKey {
 		diffs = append(diffs, "secret_key")
 	}
-	if p.decisionStrategy != next.decisionStrategy || p.decisionBackend != next.decisionBackend || p.decisionModel != next.decisionModel {
+	if p.decisionStrategy != next.decisionStrategy || p.decisionBackend != next.decisionBackend || p.decisionModel != next.decisionModel || p.decisionEndpoint != next.decisionEndpoint {
 		diffs = append(diffs, "decision_model")
+	}
+	if p.speech != next.speech {
+		diffs = append(diffs, "speech_model")
+	}
+	if p.grounding != next.grounding {
+		diffs = append(diffs, "grounding_model")
 	}
 	if p.plannerEnabled != next.plannerEnabled || (p.plannerEnabled && (p.plannerProtocol != next.plannerProtocol || p.plannerBaseURL != next.plannerBaseURL || p.plannerModel != next.plannerModel)) {
 		diffs = append(diffs, "planner_model")
@@ -290,6 +298,30 @@ func (p SessionPolicy) RequiresReauthorization(next SessionPolicy) (bool, []stri
 		diffs = append(diffs, "privacy_rules")
 	}
 	return len(diffs) > 0, diffs
+}
+
+func effectiveDecisionEndpoint(d DecisionConfig) string {
+	switch d.EffectiveBackend() {
+	case DecisionBackendStructured:
+		if u := strings.TrimSpace(d.StructuredURL); u != "" {
+			return u
+		}
+		return DefaultDecisionStructuredURL
+	case DecisionBackendOpenAI:
+		if u := strings.TrimSpace(d.OpenAIURL); u != "" {
+			return u
+		}
+		return DefaultDecisionOpenAIURL
+	case DecisionBackendJev:
+		if u := strings.TrimSpace(d.JevURL); u != "" {
+			return u
+		}
+		return DefaultDecisionJevURL
+	case DecisionBackendClef:
+		return strings.TrimSpace(d.ClefAccountID)
+	default:
+		return ""
+	}
 }
 
 func normalizeUniqueIDs(ids []string) []string {

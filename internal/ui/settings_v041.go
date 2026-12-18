@@ -274,14 +274,14 @@ func renderAboutUpdateCard(ctx *ui.Context, state *SettingsState, openURL func(s
 	lang := state.Lang.Get()
 	isZH := lang == LangZH || lang == LangZHTW
 
-	title := "Software Updates (Opt-In)"
-	desc := "Contacts api.github.com only when you click Check for Updates (zero background telemetry)."
+	title := "Software updates"
+	desc := "Checks GitHub only when you click. Nothing runs in the background."
 	btnLabel := "Check for Updates"
 	checkingLabel := "Checking..."
 	openRelLabel := "Open Release"
 	if isZH {
-		title = "软件更新（按需手动检查）"
-		desc = "仅在您点击检查更新时访问官方 api.github.com（绝不静默上传遥测或后台静默下载）。"
+		title = "软件更新"
+		desc = "只在你点击时联网检查，后台不会上传或下载任何内容。"
 		btnLabel = "检查更新"
 		checkingLabel = "检查中..."
 		openRelLabel = "前往下载"
@@ -300,9 +300,9 @@ func renderAboutUpdateCard(ctx *ui.Context, state *SettingsState, openURL func(s
 
 	ui.Column().Style(styleCard).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
-			ui.Column().Style(style.Gap(2), style.Grow(1)).Children(func() {
-				ui.Text(title).Style(styleBodyLabel)
-				ui.Text(desc).Style(styleMutedCaption)
+			ui.Column().Style(style.Gap(4), style.Grow(1)).Children(func() {
+				ui.Text(title).Style(style.FontSize(16), style.FontWeight(style.Semibold), style.TextColor(tokInkPrimary))
+				ui.Text(desc).Style(styleBodySub)
 			})
 			ui.Dynamic(func() {
 				checking := sec.CheckingUpdate.Get()
